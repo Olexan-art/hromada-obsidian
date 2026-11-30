@@ -1,28 +1,43 @@
-﻿# Installs the Hromada Sync test build into an Obsidian vault on Windows: finds the vaults Obsidian knows, lets the
-# user pick one or make a new test vault, closes Obsidian if it is open (it saves notes itself), copies the plugin,
-# turns it on for that vault and opens the vault in Obsidian. Started by "Встановити Hromada Sync.cmd" next to it.
-# Parameters are for testing without touching the real Obsidian.
+﻿# Installs Hromada Sync into an Obsidian vault on Windows: finds the vaults Obsidian knows, lets the user pick one or
+# make a new test vault, closes Obsidian if it is open (it saves notes itself), puts the plugin in and turns it on, and
+# - unless declined - installs BRAT set to keep Hromada Sync up to date from GitHub Releases (Obsidian's sanctioned
+# way for plugins outside the catalogue; a plugin may not update itself). Then opens the vault in Obsidian.
+# The plugin comes from a "hromada-sync" folder next to this script if there is one, else from the latest release.
+# One line in PowerShell runs it from the internet (see the README). Parameters are for testing.
 param(
   [string]$AppData = $env:APPDATA,
   [string]$Documents = [Environment]::GetFolderPath("MyDocuments"),
   [string]$Choice = "",
+  [string]$Brat = "",
   [switch]$NoLaunch,
   [switch]$SkipObsidianCheck
 )
+$Repo = "Olexan-art/hromada-obsidian"
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
 function Say($text, $color = "Gray") { Write-Host $text -ForegroundColor $color }
 function Stop-WithMessage($text) { Say ""; Say $text "Red"; exit 1 }
 
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$src = Join-Path $here "hromada-sync"
-if (-not (Test-Path (Join-Path $src "main.js")) -or -not (Test-Path (Join-Path $src "manifest.json"))) {
-  Stop-WithMessage "Поруч зі скриптом немає теки hromada-sync з main.js і manifest.json."
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+function Get-Release($repo, $files, $into) {
+  New-Item -ItemType Directory -Force -Path $into | Out-Null
+  foreach ($f in $files) {
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repo/releases/latest/download/$f" -OutFile (Join-Path $into $f)
+  }
 }
 
+$here = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocation.MyCommand.Path } else { $env:TEMP }
+$src = Join-Path $here "hromada-sync"
+if (-not (Test-Path (Join-Path $src "main.js")) -or -not (Test-Path (Join-Path $src "manifest.json"))) {
+  $src = Join-Path $env:TEMP ("hromada-sync-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+  Say "Завантажую останню версію Hromada Sync з GitHub..."
+  try { Get-Release $Repo @("main.js", "manifest.json") $src } catch { Stop-WithMessage "Не вдалося завантажити з GitHub: $($_.Exception.Message)" }
+}
+$version = (Get-Content (Join-Path $src "manifest.json") -Raw -Encoding UTF8 | ConvertFrom-Json).version
+
 Say ""
-Say "Hromada Sync - встановлення тестової версії" "Cyan"
+Say "Hromada Sync $version - встановлення" "Cyan"
 Say ""
 
 # the vaults Obsidian knows
@@ -94,6 +109,33 @@ if (Test-Path $list) {
   try { $enabled = @(Get-Content $list -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $enabled = @() }
 }
 if ($enabled -notcontains "hromada-sync") { $enabled += "hromada-sync" }
+
+# BRAT: keeps Hromada Sync up to date from GitHub Releases each time Obsidian starts
+Say ""
+$bratAnswer = if ($Brat) { $Brat } else { Read-Host "Оновлювати Hromada Sync автоматично (через плагін BRAT)? Радимо. (Т/н)" }
+if (-not $bratAnswer -or $bratAnswer.Trim().ToLower() -in @("т", "t", "y", "так", "yes")) {
+  $bdir = Join-Path $vault.Path ".obsidian\plugins\obsidian42-brat"
+  if (-not (Test-Path (Join-Path $bdir "main.js"))) {
+    Say "Завантажую BRAT..."
+    try { Get-Release "TfTHacker/obsidian42-brat" @("main.js", "manifest.json", "styles.css") $bdir } catch { Stop-WithMessage "Не вдалося завантажити BRAT: $($_.Exception.Message)" }
+  }
+  $bdata = Join-Path $bdir "data.json"
+  $settings = if (Test-Path $bdata) { Get-Content $bdata -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
+  $plist = @(); if ($settings.pluginList) { $plist = @($settings.pluginList) }
+  if ($plist -notcontains $Repo) { $plist += $Repo }
+  $frozen = @(); if ($settings.pluginSubListFrozenVersion) { $frozen = @($settings.pluginSubListFrozenVersion) }
+  if (-not ($frozen | Where-Object { $_.repo -eq $Repo })) { $frozen += [pscustomobject]@{ repo = $Repo; version = "latest" } }
+  $settings | Add-Member -Force -NotePropertyName pluginList -NotePropertyValue $plist
+  $settings | Add-Member -Force -NotePropertyName pluginSubListFrozenVersion -NotePropertyValue $frozen
+  $settings | Add-Member -Force -NotePropertyName updateAtStartup -NotePropertyValue $true
+  $json2 = $settings | ConvertTo-Json -Depth 10
+  # one plugin in the list is still a list in JSON
+  if ($plist.Count -eq 1) { $json2 = $json2 -replace '"pluginList":\s*"([^"]*)"', '"pluginList": ["$1"]' }
+  if ($frozen.Count -eq 1) { $json2 = $json2 -replace '"pluginSubListFrozenVersion":\s*(\{[^}]*\})', '"pluginSubListFrozenVersion": [$1]' }
+  [IO.File]::WriteAllText($bdata, $json2, (New-Object Text.UTF8Encoding $false))
+  if ($enabled -notcontains "obsidian42-brat") { $enabled += "obsidian42-brat" }
+  Say "BRAT встановлено: оновлення Hromada Sync приходитимуть самі під час запуску Obsidian." "Green"
+}
 $text = "[" + (($enabled | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ",") + "]"
 [IO.File]::WriteAllText($list, $text, (New-Object Text.UTF8Encoding $false))
 

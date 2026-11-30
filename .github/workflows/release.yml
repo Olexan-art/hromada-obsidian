@@ -1,0 +1,48 @@
+name: release
+# A tag that equals manifest.json's version (e.g. 0.0.5, no "v": BRAT and Obsidian read it so) builds the plugin, loads
+# the bundle the way Obsidian does and syncs two vaults with it, then publishes a GitHub Release with main.js,
+# manifest.json, the Windows installer and their SHA-256 sums, with a build provenance attestation.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: The tag matches manifest.json and package.json
+        run: |
+          node -e '
+            const tag = process.argv[1];
+            const m = require("./manifest.json"), p = require("./package.json");
+            if (m.version !== tag || p.version !== tag) { console.error(`tag ${tag}, manifest ${m.version}, package ${p.version}`); process.exit(1); }
+          ' "${GITHUB_REF_NAME}"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: node esbuild.config.mjs --minify
+      - run: npm run load-check
+      - name: Release files
+        run: |
+          mkdir out
+          cp main.js manifest.json out/
+          cp scripts/install-windows.ps1 out/install.ps1
+          (cd out && sha256sum main.js manifest.json install.ps1 > SHA256SUMS.txt)
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "out/main.js, out/manifest.json, out/install.ps1"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" out/main.js out/manifest.json out/install.ps1 out/SHA256SUMS.txt \
+            --title "Hromada Sync ${GITHUB_REF_NAME}" \
+            --notes "Test build. Install or update on Windows (PowerShell): see the README. With BRAT, Obsidian picks this version up on its next start."

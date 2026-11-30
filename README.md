@@ -17,6 +17,19 @@ Two pieces will share one core:
 Only one process ever runs a folder; the other becomes a remote control. How they talk and hand a folder over:
 [docs/IPC.md](docs/IPC.md).
 
+## Install (test builds, Windows)
+
+Obsidian installed and opened at least once, then in PowerShell (Win+R, `powershell`, Enter):
+
+```powershell
+irm https://github.com/Olexan-art/hromada-obsidian/releases/latest/download/install.ps1 -OutFile $env:TEMP\hromada-install.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\hromada-install.ps1
+```
+
+It asks which vault (or makes a new test vault), puts the plugin in, and - if you agree - installs
+[BRAT](https://github.com/TfTHacker/obsidian42-brat) set to follow this repository: from then on each new release
+arrives by itself when Obsidian starts. Without BRAT, run the same line again to update. Each release lists the files'
+SHA-256 sums and carries a GitHub build attestation.
+
 ## Network use
 
 - **On your local network**: the plugin listens on a TCP port and finds your other computers with UDP broadcasts on the
