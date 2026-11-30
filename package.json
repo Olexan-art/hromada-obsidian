@@ -1,13 +1,18 @@
 {
   "name": "hromada-obsidian",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "description": "Hromada Sync for Obsidian: the plugin and the background app, over hromada and @hromada/sync.",
   "license": "Apache-2.0",
   "author": "Olexan-art",
-  "repository": { "type": "git", "url": "git+https://github.com/Olexan-art/hromada-obsidian.git" },
-  "engines": { "node": ">=22.15" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Olexan-art/hromada-obsidian.git"
+  },
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
     "build": "node esbuild.config.mjs",
     "typecheck": "tsc -p tsconfig.json",

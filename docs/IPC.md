@@ -89,10 +89,14 @@ Ownership (both ways, section 5): `handoff_request`, `handoff_busy`, `handoff_re
    removes `control.json`), answers `handoff_ready`, and starts a **3 s watchdog**.
 5. The app opens the folder. `SyncFolder.open()` takes the lock as its first step, before reading the record log, so
    the lock changes hands in milliseconds even when opening a 100 000-file folder takes several seconds more.
-6. **The watchdog reads the PID in the lock file**, not a message: if after 3 s the lock holds the app's PID, the
-   plugin connects to the app as a remote control. If the lock is free (the app died between steps 4 and 5), the plugin
-   opens the folder again itself. A folder is never left without an owner, and the plugin never waits for the app to
-   finish loading.
+6. **The watchdog reads the PID in the lock file**, not a message. After 3 s:
+   - the lock is free (the app died between steps 4 and 5): the plugin opens the folder again itself;
+   - the lock holds the app's live PID: the folder has its owner, even if the app is still reading a large record log
+     and has not written `control.json` yet. The plugin does **not** take the folder back; it checks every ~300 ms for
+     `control.json` with that PID and connects as a remote control when it appears, and takes the folder only if that
+     PID dies first.
+   To make the wait visible, the app starts its control server **before** `SyncFolder.open()` and answers `status` with
+   `opening` meanwhile. A folder is never left without an owner, and never has two.
 
 ### The app owns, Obsidian opens
 

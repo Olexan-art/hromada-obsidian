@@ -1,0 +1,170 @@
+// The shared core, step 2.1 (first cut): one vault synced whole between the user's own computers.
+// - "Create": a hromada mesh of this user's devices, a synced folder at the vault's root, and a one-use code (the mesh
+//   invite and the folder id). Every device that joins the mesh is offered the folder: only devices that came in with a
+//   code ever join it, so they are the user's own.
+// - "Connect": joins the mesh with the code and accepts the offer for exactly that folder (typing the code is the
+//   consent), into this vault.
+// Everything of sync lives in one stateDir inside the vault - the record log, the replica key and the mesh's keys -
+// which @hromada/sync never scans nor writes from a record. No Obsidian API here: the plugin and the background app
+// both use it, and scripts/load-check.mjs runs it in one process with two vaults.
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { createMesh, joinMesh, type Mesh } from "hromada/mesh";
+import { SyncError, accept, onOffer, syncFolder, type SyncLink } from "@hromada/sync";
+
+/** Where this plugin keeps everything of sync inside a vault. */
+export const STATE_REL = ".obsidian/plugins/hromada-sync/data/state";
+
+/** What .hromada-ignore starts with in a vault: what differs per computer and this plugin itself. */
+export const IGNORE_PRESET = `# Hromada Sync: not synced between computers.
+# Obsidian's own settings stay on each computer for now (each one writes its own, and they would meet as conflicts);
+# syncing settings, themes and plugins is a later, opt-in step.
+.obsidian/
+`;
+
+export interface VaultSync {
+  mesh: Mesh;
+  link: SyncLink;
+  folderId: string;
+  role: "owner" | "member";
+  close(): Promise<void>;
+}
+
+export interface VaultOptions {
+  /** This computer's name in the mesh (default: the host name). */
+  name?: string;
+  /** A full pass this often (ms) as well as the changes Obsidian reports (default 60 s). */
+  every?: number;
+  onError?: (e: unknown) => void;
+}
+
+const stateOf = (vault: string) => join(vault, ...STATE_REL.split("/"));
+const meshDirOf = (vault: string) => join(stateOf(vault), "mesh");
+
+/** A code another computer types to join: the mesh invite and the folder, in one string. */
+export function encodeCode(invite: string, folderId: string): string {
+  return "hromada-sync:" + Buffer.from(JSON.stringify({ v: 1, i: invite, f: folderId })).toString("base64url");
+}
+export function decodeCode(code: string): { invite: string; folderId: string } {
+  const s = code.trim();
+  if (!s.startsWith("hromada-sync:")) throw new SyncError("bad_code", "not a Hromada Sync code");
+  try {
+    const x = JSON.parse(Buffer.from(s.slice("hromada-sync:".length), "base64url").toString("utf8")) as { v?: number; i?: unknown; f?: unknown };
+    if (x.v !== 1 || typeof x.i !== "string" || typeof x.f !== "string" || !/^[0-9a-f]{32}$/.test(x.f)) throw new Error("shape");
+    return { invite: x.i, folderId: x.f };
+  } catch {
+    throw new SyncError("bad_code", "the code is damaged or incomplete");
+  }
+}
+
+async function writeIgnore(vault: string) {
+  const f = join(vault, ".hromada-ignore");
+  if (!existsSync(f)) await writeFile(f, IGNORE_PRESET);
+}
+
+/** The owner offers the folder to every device of its mesh that is not in it yet. */
+function offerToMembers(mesh: Mesh, link: SyncLink, label: string, onError?: (e: unknown) => void): () => void {
+  const offered = new Set<string>();
+  const look = () => {
+    for (const m of mesh.members()) {
+      if (offered.has(m.dev) || link.allowed(m.dev)) continue;
+      offered.add(m.dev);
+      link.share(m.dev, { mode: "both", label }).catch((e) => {
+        offered.delete(m.dev); // not there yet, or not listening yet: offered again on the next look
+        onError?.(e);
+      });
+    }
+  };
+  const off = mesh.onMembers(look);
+  const timer = setInterval(look, 3000);
+  timer.unref?.();
+  look();
+  return () => {
+    off();
+    clearInterval(timer);
+  };
+}
+
+function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "member", stop?: () => void): VaultSync {
+  return {
+    mesh,
+    link,
+    folderId,
+    role,
+    async close() {
+      stop?.();
+      await link.close();
+      await mesh.stop();
+    },
+  };
+}
+
+/** Starts syncing this vault as a new folder; returns it and a one-use code for the next computer (10 minutes). */
+export async function createVaultSync(vault: string, label: string, o: VaultOptions = {}): Promise<{ sync: VaultSync; code: string }> {
+  await writeIgnore(vault);
+  const mesh = await createMesh({ dir: meshDirOf(vault), name: o.name ?? hostname() });
+  try {
+    const link = await syncFolder(mesh, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, label, ...(o.onError ? { onError: o.onError } : {}) });
+    const stop = offerToMembers(mesh, link, label, o.onError);
+    await link.syncNow();
+    return { sync: wrap(mesh, link, link.folderHex, "owner", stop), code: encodeCode(mesh.createInvite({ ttl: "10m" }), link.folderHex) };
+  } catch (e) {
+    await mesh.stop();
+    throw e;
+  }
+}
+
+/** A new one-use code for the next computer (owner only). */
+export function newCode(sync: VaultSync): string {
+  if (sync.role !== "owner") throw new SyncError("not_owner", "only the computer that started the sync makes codes");
+  return encodeCode(sync.mesh.createInvite({ ttl: "10m" }), sync.folderId);
+}
+
+/** Joins with a code from another computer: this vault becomes a replica of that folder. */
+export async function joinVaultSync(vault: string, code: string, o: VaultOptions & { timeoutMs?: number } = {}): Promise<VaultSync> {
+  const { invite, folderId } = decodeCode(code);
+  await writeIgnore(vault);
+  const mesh = await joinMesh(invite, { dir: meshDirOf(vault), name: o.name ?? hostname() });
+  try {
+    const link = await new Promise<SyncLink>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        off();
+        reject(new SyncError("no_offer", "the other computer did not offer the vault (is Obsidian open there, with Hromada Sync on?)"));
+      }, o.timeoutMs ?? 60_000);
+      const off = onOffer(mesh, (offer) => {
+        if (offer.folder !== folderId) return; // only the folder the code was for
+        clearTimeout(timer);
+        off();
+        accept(mesh, offer, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) }).then(resolve, reject);
+      });
+    });
+    return wrap(mesh, link, folderId, "member");
+  } catch (e) {
+    await mesh.stop();
+    throw e;
+  }
+}
+
+/** Opens a vault that syncs already (after a restart of Obsidian). */
+export async function openVaultSync(vault: string, saved: { folderId: string; role: "owner" | "member"; label?: string }, o: VaultOptions = {}): Promise<VaultSync> {
+  const mesh = await createMesh({ dir: meshDirOf(vault), ...(o.name ? { name: o.name } : {}) });
+  try {
+    const link = await syncFolder(mesh, { path: vault, id: saved.folderId, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
+    const stop = saved.role === "owner" ? offerToMembers(mesh, link, saved.label ?? "vault", o.onError) : undefined;
+    return wrap(mesh, link, saved.folderId, saved.role, stop);
+  } catch (e) {
+    await mesh.stop();
+    throw e;
+  }
+}
+
+/** Whether a vault was set up for sync on this computer. */
+export async function readSaved(file: string): Promise<{ folderId: string; role: "owner" | "member"; label?: string } | undefined> {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+}

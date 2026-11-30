@@ -1,9 +1,14 @@
 // Loads the built main.js the way Obsidian does - its text run as a CommonJS function with `module`, `exports` and a
-// `require` that gives the host's `obsidian` module - and runs the self-check from the bundle itself: hromada and
-// @hromada/sync as bundled, not as installed. Run after `npm run build`. Exit code 1 when anything fails.
+// `require` that gives the host's `obsidian` module - and drives it from the bundle itself (hromada and @hromada/sync
+// as bundled, not as installed):
+//   1. the self-check (a mesh and a sync pass in a temporary folder);
+//   2. two vaults: one starts syncing and makes a code, the other connects with it, and a note travels both ways.
+// Run after `npm run build`. Exit code 1 when anything fails.
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const file = resolve("main.js");
 if (!existsSync(file)) {
@@ -11,30 +16,62 @@ if (!existsSync(file)) {
   process.exit(1);
 }
 
-// a stand-in for the host's `obsidian` module: just enough for the plugin class to be defined and loaded
-class Plugin {
-  addStatusBarItem() {
-    return { setText() {} };
-  }
-  addCommand() {}
-}
+// a stand-in for the host's `obsidian` module: just enough for the plugin's classes to be defined and loaded
+class Plugin {}
+class Modal {}
 class Notice {}
+class Setting {}
+class FileSystemAdapter {}
+class App {}
 const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Notice } : nodeRequire(id));
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App } : nodeRequire(id));
 
 const module = { exports: {} };
 new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
 const mod = module.exports;
-const Cls = mod.default;
-if (typeof Cls !== "function") {
-  console.error("load-check: main.js has no default export (the plugin class)");
+const fail = (msg) => {
+  console.error(`load-check: ${msg}`);
   process.exit(1);
-}
-await new Cls().onload();
+};
+if (typeof mod.default !== "function") fail("main.js has no default export (the plugin class)");
+
 const r = await mod.selfCheck();
-console.log(JSON.stringify(r, null, 2));
-if (!r.ok) {
-  console.error("load-check: the self-check from the bundle failed");
-  process.exit(1);
+console.log(`self-check: ${r.ok ? "ok" : "FAILED"} (node ${r.node}, ${r.platform}) ${r.steps.join("; ")}${r.error ? ` ${r.error}` : ""}`);
+if (!r.ok) fail("the self-check from the bundle failed");
+
+const until = async (what, ok, ms = 30_000) => {
+  const t0 = Date.now();
+  while (!(await ok())) {
+    if (Date.now() - t0 > ms) fail(`timed out: ${what}`);
+    await new Promise((res) => setTimeout(res, 100));
+  }
+};
+const text = (p) => readFile(p, "utf8").catch(() => undefined);
+const root = await mkdtemp(join(tmpdir(), "hromada-two-vaults-"));
+const [va, vb] = [join(root, "desktop"), join(root, "laptop")];
+await mkdir(va, { recursive: true });
+await mkdir(vb, { recursive: true });
+await mkdir(join(va, ".obsidian"), { recursive: true });
+await writeFile(join(va, ".obsidian", "app.json"), "{}"); // Obsidian's own settings: stay on each computer
+await writeFile(join(va, "Welcome.md"), "# from the desktop\n");
+let a;
+let b;
+try {
+  const created = await mod.createVaultSync(va, "Test vault", { name: "desktop", every: 2000 });
+  a = created.sync;
+  if (!created.code.startsWith("hromada-sync:")) fail("the code has the wrong form");
+  b = await mod.joinVaultSync(vb, created.code, { name: "laptop", every: 2000, timeoutMs: 30_000 });
+  await until("Welcome.md reaches the laptop", async () => (await text(join(vb, "Welcome.md"))) === "# from the desktop\n");
+  await writeFile(join(vb, "From laptop.md"), "written on the laptop\n");
+  await b.link.syncNow({ paths: ["From laptop.md"] });
+  await until("the laptop's note reaches the desktop", async () => (await text(join(va, "From laptop.md"))) === "written on the laptop\n");
+  if (existsSync(join(vb, ".obsidian", "app.json"))) fail(".obsidian/ was synced (it must stay on each computer)");
+  if (!existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "folder.json"))) fail("the laptop keeps no folder state where the plugin expects it");
+  if (existsSync(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && (await text(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key"))) === (await text(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")))) fail("the two computers share a replica key");
+  console.log("two vaults: the code connected them, notes went both ways, .obsidian/ stayed on each computer");
+} finally {
+  await b?.close().catch(() => {});
+  await a?.close().catch(() => {});
+  await rm(root, { recursive: true, force: true }).catch(() => {});
 }
-console.log("load-check: the bundle loads like Obsidian loads it and runs a mesh and a sync pass");
+console.log("load-check: the bundle loads like Obsidian loads it and syncs two vaults");
