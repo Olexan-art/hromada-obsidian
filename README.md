@@ -11,6 +11,19 @@ plugin; not made or endorsed by the Obsidian team.
 on a local network, or anywhere through a relay you run. Phones, a background app that syncs with Obsidian closed, and
 syncing Obsidian's own settings are next.
 
+## How it looks
+
+<p>
+<img src="docs/screenshots/01-welcome.png" width="49%" alt="The welcome window: this computer's name, start syncing or paste a code">
+<img src="docs/screenshots/03-accept.png" width="49%" alt="The second computer sees who invites, then accepts">
+<img src="docs/screenshots/07-conflicts.png" width="49%" alt="Conflicts and the trash: whose version is whose, Keep mine, Keep the other, Both">
+<img src="docs/screenshots/08-side-by-side.png" width="49%" alt="Both versions of a note side by side">
+<img src="docs/screenshots/10-mass-stop.png" width="49%" alt="Sync paused: the safe button first">
+<img src="docs/screenshots/11-settings.png" width="49%" alt="Settings: who is online, recent events">
+</p>
+
+The pictures are a real run of the field tests (two Obsidian windows in containers, [field/](field/)). More: https://hromada.pages.dev/obsidian/
+
 ## Install
 
 Windows: with Obsidian installed and opened once, press **Win+R**, paste this line, press **Enter**:

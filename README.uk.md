@@ -12,6 +12,19 @@
 Obsidian: у локальній мережі або будь-де через ваш власний relay. Телефони, фонова програма (синхронізація при
 закритому Obsidian) і синхронізація налаштувань самого Obsidian — далі.
 
+## Як це виглядає
+
+<p>
+<img src="docs/screenshots/01-welcome.png" width="49%" alt="Вікно привітання: ім'я комп'ютера, почати або вставити код">
+<img src="docs/screenshots/03-accept.png" width="49%" alt="Другий комп'ютер бачить, хто запрошує, і приймає">
+<img src="docs/screenshots/07-conflicts.png" width="49%" alt="Конфлікти й кошик: чия версія чия, Залишити мою, Залишити іншу, Обидві">
+<img src="docs/screenshots/08-side-by-side.png" width="49%" alt="Обидві версії нотатки поруч">
+<img src="docs/screenshots/10-mass-stop.png" width="49%" alt="Синхронізацію призупинено: безпечна кнопка перша">
+<img src="docs/screenshots/11-settings.png" width="49%" alt="Налаштування: хто онлайн, останні події">
+</p>
+
+Знімки — справжній прогін польових тестів (два вікна Obsidian у контейнерах, [field/](field/)). Більше: https://hromada.pages.dev/obsidian/
+
 ## Встановлення
 
 Windows: Obsidian встановлено й хоч раз відкрито. Натисніть **Win+R**, вставте цей рядок, натисніть **Enter**:
