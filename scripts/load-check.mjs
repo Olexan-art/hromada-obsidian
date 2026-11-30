@@ -69,6 +69,9 @@ try {
   if (existsSync(join(vb, ".obsidian", "app.json"))) fail(".obsidian/ was synced (it must stay on each computer)");
   if (!existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "folder.json"))) fail("the laptop keeps no folder state where the plugin expects it");
   if (existsSync(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && (await text(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key"))) === (await text(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")))) fail("the two computers share a replica key");
+  await until("the activity logs show it", () => a.activity.log.some((e) => e.kind === "received" && e.paths?.includes("From laptop.md")) && b.activity.log.some((e) => e.kind === "received" && e.paths?.includes("Welcome.md")) && b.activity.log.some((e) => e.kind === "sent" && e.paths?.includes("From laptop.md")) && b.activity.log.some((e) => e.kind === "peer_on"), 15_000);
+  if (!a.activity.lastChange || !b.activity.lastChange) fail("no time of the last change");
+  console.log("activity: " + b.activity.log.map((e) => e.kind + (e.paths ? ":" + e.paths.join("|") : e.peer ? ":" + e.peer : "")).join(", "));
   console.log("two vaults: the code connected them, notes went both ways, .obsidian/ stayed on each computer");
 } finally {
   await b?.close().catch(() => {});

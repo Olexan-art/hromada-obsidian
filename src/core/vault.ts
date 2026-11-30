@@ -29,7 +29,73 @@ export interface VaultSync {
   link: SyncLink;
   folderId: string;
   role: "owner" | "member";
+  activity: Activity;
   close(): Promise<void>;
+}
+
+/** One thing that happened, as the user sees it. */
+export interface Event {
+  at: number;
+  kind: "sent" | "received" | "removed" | "peer_on" | "peer_off" | "error";
+  paths?: string[];
+  peer?: string;
+  message?: string;
+}
+
+/** What happened lately: the last 100 events, the time of the last change either way, and a listener. */
+export class Activity {
+  readonly log: Event[] = [];
+  lastChange = 0;
+  lastPass = 0;
+  private fns = new Set<(e: Event) => void>();
+  on(fn: (e: Event) => void): () => void {
+    this.fns.add(fn);
+    return () => void this.fns.delete(fn);
+  }
+  add(e: Omit<Event, "at">) {
+    const ev = { at: Date.now(), ...e };
+    this.log.push(ev);
+    if (this.log.length > 100) this.log.shift();
+    if (e.kind === "sent" || e.kind === "received" || e.kind === "removed") this.lastChange = ev.at;
+    for (const fn of this.fns) {
+      try {
+        fn(ev);
+      } catch {
+        // a listener's own failure is its own
+      }
+    }
+  }
+}
+
+/** Watches a link: every pass (asked for, after a peer's news, on the timer) and the peers coming and going. */
+function watchActivity(link: SyncLink, mesh: Mesh): { activity: Activity; stop: () => void } {
+  const activity = new Activity();
+  const folder = link.folder;
+  // every pass goes through folder.sync - the link's own after a peer's news included - so its reports are taken here
+  const pass = folder.sync.bind(folder);
+  folder.sync = async (o) => {
+    const r = await pass(o);
+    activity.lastPass = Date.now();
+    const sent = r.recorded.filter((p) => !r.applied.includes(p));
+    if (sent.length) activity.add({ kind: "sent", paths: sent });
+    const got = r.applied; // written here from another computer (a replaced file is in trashed too: its old version)
+    if (got.length) activity.add({ kind: "received", paths: got });
+    const gone = r.trashed.filter((p) => !r.applied.includes(p));
+    if (gone.length) activity.add({ kind: "removed", paths: gone });
+    return r;
+  };
+  const names = () => new Map(mesh.members().map((m) => [m.dev, m.name]));
+  let online = new Set<string>();
+  const look = () => {
+    const now = new Set(link.peers().map((p) => p.dev));
+    const n = names();
+    for (const d of now) if (!online.has(d)) activity.add({ kind: "peer_on", peer: n.get(d) ?? d.slice(0, 8) });
+    for (const d of online) if (!now.has(d)) activity.add({ kind: "peer_off", peer: n.get(d) ?? d.slice(0, 8) });
+    online = now;
+  };
+  const timer = setInterval(look, 2000);
+  timer.unref?.();
+  return { activity, stop: () => clearInterval(timer) };
 }
 
 export interface VaultOptions {
@@ -88,13 +154,16 @@ function offerToMembers(mesh: Mesh, link: SyncLink, label: string, onError?: (e:
 }
 
 function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "member", stop?: () => void): VaultSync {
+  const watched = watchActivity(link, mesh);
   return {
     mesh,
     link,
     folderId,
     role,
+    activity: watched.activity,
     async close() {
       stop?.();
+      watched.stop();
       await link.close();
       await mesh.stop();
     },
