@@ -21,7 +21,7 @@ export function ago(t: number, now = Date.now()): string {
 }
 
 /** A few notes by name, or how many. */
-export const listNames = (paths: string[]): string => (paths.length <= 3 ? paths.map((p) => "«" + p.replace(/\.md$/, "") + "»").join(", ") : L(`${paths.length} файлів`, `${paths.length} files`));
+export const listNames = (paths: string[]): string => (paths.length <= 3 ? paths.map((p) => L("«", "“") + p.replace(/\.md$/, "") + L("»", "”")).join(", ") : L(`${paths.length} файлів`, `${paths.length} files`));
 
 /** A conflict copy's name (`name.sync-conflict-20261130-141203-a8c3….md`) and the note it belongs to. */
 export const CONFLICT = /^(.*)\.sync-conflict-\d{8}-\d{6}-[0-9a-f]+(\.[^/.]+)?$/;

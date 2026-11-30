@@ -1,6 +1,6 @@
 {
   "name": "hromada-obsidian",
-  "version": "0.0.8",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Hromada Sync for Obsidian: the plugin and the background app, over hromada and @hromada/sync.",
@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "@hromada/sync": "0.6.1",
-    "hromada": "5.6.1"
+    "hromada": "5.6.2"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

@@ -95,7 +95,10 @@ export class HromadaSettingTab extends PluginSettingTab {
 
     // the user's own relay, for computers that cannot reach each other on one network
     new Setting(c).setHeading().setName(L("Через інтернет (свій relay)", "Over the internet (your relay)"));
-    c.createEl("p", { cls: "setting-item-description", text: L("У локальній мережі relay не потрібен. Щоб з'єднати комп'ютери в різних мережах, запустіть relay на будь-якому сервері (`npx hromada relay --token ВАШ_ТОКЕН`) і вкажіть його тут на всіх комп'ютерах. Relay бачить лише зашифровані байти.", "On a local network no relay is needed. To join computers on different networks, run a relay on any server (`npx hromada relay --token YOUR_TOKEN`) and enter it here on every computer. The relay sees only encrypted bytes.") });
+    const about = c.createEl("p", { cls: "setting-item-description" });
+    about.appendText(L("У локальній мережі relay не потрібен. Щоб з'єднати комп'ютери в різних мережах, запустіть relay на будь-якому сервері: ", "On a local network no relay is needed. To join computers on different networks, run a relay on any server: "));
+    about.createEl("code", { text: L("npx hromada relay --token ВАШ_ТОКЕН", "npx hromada relay --token YOUR_TOKEN") });
+    about.appendText(L(" — і вкажіть його тут на всіх комп'ютерах. Relay бачить лише зашифровані байти.", ", and enter it here on every computer. The relay sees only encrypted bytes."));
     let host = p.saved.relay ? `${p.saved.relay.host}:${p.saved.relay.port}` : "";
     let token = p.saved.relay?.token ?? "";
     new Setting(c).setName(L("Адреса", "Address")).setDesc("host:port").addText((t) => t.setPlaceholder("relay.example.com:41819").setValue(host).onChange((v) => (host = v.trim())));

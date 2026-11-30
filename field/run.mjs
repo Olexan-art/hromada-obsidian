@@ -194,11 +194,11 @@ try {
     docker("network", "connect", "hf-lan", "hf-laptop");
     const n = await inWin(D, `return await wait("a conflict copy", () => p().conflicts(), 120000);`);
     await inWin(L, `await wait("the copy on the Laptop too", () => p().conflicts(), 60000);`);
-    await sleep(1000);
+    await inWin(D, `await wait("the notices gone", () => !document.querySelector(".notice"), 15000);`);
     await shot(D, "06-conflict-status.png");
     await inWin(D, `app.commands.executeCommandById("hromada-sync:conflicts"); await wait("the conflicts window", () => btn("Side by side"), 10000);`);
     await shot(D, "07-conflicts.png");
-    await inWin(D, `btn("Side by side").click(); await new Promise(r => setTimeout(r, 1500));`);
+    await inWin(D, `btn("Side by side").click(); await new Promise(r => setTimeout(r, 1500)); await wait("the notices gone", () => !document.querySelector(".notice"), 15000);`);
     await shot(D, "08-side-by-side.png");
     // keep the other computer's version
     await inWin(D, `if (!btn("Keep the other")) app.commands.executeCommandById("hromada-sync:conflicts"); await click("Keep the other", 10000);`);

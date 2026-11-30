@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.0)
+## 0.1.0 - 2026-11-30
 
 The first public version: one vault, synced whole between your own computers, while Obsidian is open.
 
