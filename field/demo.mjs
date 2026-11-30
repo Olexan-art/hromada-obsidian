@@ -169,7 +169,7 @@ try {
   if (N === 4) layout = `${parts.join(";")};[t0][t1][t2][t3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0:fill=0x111111`;
   else layout = `${parts.join(";")};color=c=0x111111:s=640x400:d=600[blank];[t0][t1][t2][blank]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0:shortest=1`;
   const gif = join(out, `live-${N}.gif`);
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...inputs, "-filter_complex", `${layout},split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`, gif]);
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...inputs, "-filter_complex", `${layout},split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];[b][p]paletteuse=dither=none`, gif]);
   // the still: the last frame of every window
   const last = [];
   for (let i = 0; i < N; i++) last.push("-i", join(frames, String(i), `f${String(f - 1).padStart(4, "0")}.png`));
