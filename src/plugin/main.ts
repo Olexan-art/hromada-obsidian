@@ -75,7 +75,17 @@ export default class HromadaSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (f: TAbstractFile) => this.changed(f.path)));
     this.registerEvent(this.app.vault.on("rename", (f: TAbstractFile, old: string) => this.changed(f.path, old)));
     this.registerInterval(window.setInterval(() => this.showStatus(), 5000));
-    this.app.workspace.onLayoutReady(() => void this.reopen());
+    // one place to start: the ribbon icon, and the same window on the first start of a vault not set up yet
+    this.addRibbonIcon("refresh-cw", "Hromada Sync", () => this.home());
+    this.status.addClass("mod-clickable");
+    this.status.onClickEvent(() => this.home());
+    this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync ? undefined : this.home())));
+  }
+
+  /** Not set up: the welcome window (start, or connect with a code). Set up: a code for the next computer. */
+  home() {
+    if (this.sync) return this.sync.role === "owner" ? this.showCode() : new Notice(T.synced(this.sync.link.peers().length));
+    new WelcomeModal(this.app, () => void this.create(), (code) => void this.join(code)).open();
   }
 
   override async onunload(): Promise<void> {
@@ -190,6 +200,45 @@ class CodeShowModal extends Modal {
           await navigator.clipboard.writeText(this.code);
           new Notice(uk ? "Код скопійовано" : "Code copied");
         }),
+    );
+  }
+  override onClose() {
+    this.contentEl.empty();
+  }
+}
+
+/** The first window: start syncing this vault here, or connect it to a computer that syncs already. */
+class WelcomeModal extends Modal {
+  constructor(app: App, private start: () => void, private connect: (code: string) => void) {
+    super(app);
+  }
+  override onOpen() {
+    const { contentEl } = this;
+    contentEl.createEl("h2", { text: uk ? "Hromada Sync" : "Hromada Sync" });
+    contentEl.createEl("p", { text: uk ? "Синхронізація цього сховища між вашими комп'ютерами: без сервера, без хмари, без акаунта." : "Sync this vault between your own computers: no server, no cloud, no account." });
+    contentEl.createEl("h4", { text: uk ? "Перший комп'ютер" : "The first computer" });
+    contentEl.createEl("p", { cls: "setting-item-description", text: uk ? "Почніть тут — і отримаєте код для інших комп'ютерів." : "Start here and get a code for your other computers." });
+    new Setting(contentEl).addButton((b) =>
+      b
+        .setButtonText(uk ? "Почати синхронізацію цього сховища" : "Start syncing this vault")
+        .setCta()
+        .onClick(() => {
+          this.close();
+          this.start();
+        }),
+    );
+    contentEl.createEl("h4", { text: uk ? "Інший комп'ютер" : "Another computer" });
+    contentEl.createEl("p", { cls: "setting-item-description", text: uk ? "Вставте код із комп'ютера, де синхронізацію вже запущено. Краще — у порожнє сховище." : "Paste the code from the computer where sync is running. An empty vault is best." });
+    const area = contentEl.createEl("textarea", { attr: { placeholder: "hromada-sync:…" } });
+    area.style.width = "100%";
+    area.style.minHeight = "70px";
+    area.style.fontFamily = "var(--font-monospace)";
+    new Setting(contentEl).addButton((b) =>
+      b.setButtonText(uk ? "Підключити за кодом" : "Connect with the code").onClick(() => {
+        if (!area.value.trim()) return void new Notice(uk ? "Спершу вставте код" : "Paste the code first");
+        this.close();
+        this.connect(area.value);
+      }),
     );
   }
   override onClose() {
