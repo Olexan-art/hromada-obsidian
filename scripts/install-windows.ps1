@@ -32,7 +32,7 @@ $src = Join-Path $here "hromada-sync"
 if (-not (Test-Path (Join-Path $src "main.js")) -or -not (Test-Path (Join-Path $src "manifest.json"))) {
   $src = Join-Path $env:TEMP ("hromada-sync-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
   Say "Завантажую останню версію Hromada Sync з GitHub..."
-  try { Get-Release $Repo @("main.js", "manifest.json") $src } catch { Stop-WithMessage "Не вдалося завантажити з GitHub: $($_.Exception.Message)" }
+  try { Get-Release $Repo @("main.js", "manifest.json", "styles.css") $src } catch { Stop-WithMessage "Не вдалося завантажити з GitHub: $($_.Exception.Message)" }
 }
 $version = (Get-Content (Join-Path $src "manifest.json") -Raw -Encoding UTF8 | ConvertFrom-Json).version
 
@@ -103,6 +103,7 @@ $plugins = Join-Path $vault.Path ".obsidian\plugins\hromada-sync"
 New-Item -ItemType Directory -Force -Path $plugins | Out-Null
 Copy-Item (Join-Path $src "main.js") $plugins -Force
 Copy-Item (Join-Path $src "manifest.json") $plugins -Force
+if (Test-Path (Join-Path $src "styles.css")) { Copy-Item (Join-Path $src "styles.css") $plugins -Force }
 $list = Join-Path $vault.Path ".obsidian\community-plugins.json"
 $enabled = @()
 if (Test-Path $list) {

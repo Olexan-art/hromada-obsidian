@@ -43,7 +43,7 @@ function seed(name, notes) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, ".obsidian", "plugins", "hromada-sync"), { recursive: true });
   if (notes) cpSync(join(here, "seed"), dir, { recursive: true });
-  for (const f of ["main.js", "manifest.json"]) cpSync(join(repo, f), join(dir, ".obsidian", "plugins", "hromada-sync", f));
+  for (const f of ["main.js", "manifest.json", "styles.css"]) cpSync(join(repo, f), join(dir, ".obsidian", "plugins", "hromada-sync", f));
   writeFileSync(join(dir, ".obsidian", "community-plugins.json"), '["hromada-sync"]');
   return dir;
 }

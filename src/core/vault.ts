@@ -11,17 +11,26 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
+// the core runs in Node (the self-check, the load-check) as well as in Obsidian: Node's own timers, named as such
+import * as timers from "node:timers";
 import { createMesh, joinMesh, type Mesh } from "hromada/mesh";
 import { SyncError, accept, onOffer, syncFolder, type SyncLink } from "@hromada/sync";
 
 /** Where this plugin keeps everything of sync inside a vault. */
-export const STATE_REL = ".obsidian/plugins/hromada-sync/data/state";
+/** Obsidian's configuration folder in the vault: `Vault#configDir`, set by the plugin with {@link useConfigDir}; the
+ * default is only for the core run outside Obsidian (the self-check, the load-check). */
+let configDir = ".obsidian";
+export function useConfigDir(dir: string): void {
+  configDir = dir;
+}
+/** Where the sync state lives in a vault, relative to it. */
+export const stateRel = (): string => `${configDir}/plugins/hromada-sync/data/state`;
 
 /** What .hromada-ignore starts with in a vault: what differs per computer and this plugin itself. */
-export const IGNORE_PRESET = `# Hromada Sync: not synced between computers.
+export const ignorePreset = (): string => `# Hromada Sync: not synced between computers.
 # Obsidian's own settings stay on each computer for now (each one writes its own, and they would meet as conflicts);
 # syncing settings, themes and plugins is a later, opt-in step.
-.obsidian/
+${configDir}/
 # Obsidian's own trash in the vault (when the system trash is off or not there): each computer keeps its own
 .trash/
 `;
@@ -97,9 +106,9 @@ function watchActivity(link: SyncLink, mesh: Mesh): { activity: Activity; stop: 
     for (const d of online) if (!now.has(d)) activity.add({ kind: "peer_off", peer: n.get(d) ?? d.slice(0, 8) });
     online = now;
   };
-  const timer = setInterval(look, 2000);
+  const timer = timers.setInterval(look, 2000);
   timer.unref?.();
-  return { activity, stop: () => clearInterval(timer) };
+  return { activity, stop: () => timers.clearInterval(timer) };
 }
 
 export interface VaultOptions {
@@ -129,7 +138,7 @@ export interface OfferPreview {
 const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
 const linkOpts = (vault: string, o: VaultOptions) => ({ stateDir: stateOf(vault), every: o.every ?? 60_000, trashBurstMs: o.trashBurstMs ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
 
-const stateOf = (vault: string) => join(vault, ...STATE_REL.split("/"));
+const stateOf = (vault: string) => join(vault, ...stateRel().split("/"));
 const meshDirOf = (vault: string) => join(stateOf(vault), "mesh");
 
 /** A code another computer types to join: the mesh invite and the folder, in one string. */
@@ -150,7 +159,7 @@ export function decodeCode(code: string): { invite: string; folderId: string } {
 
 async function writeIgnore(vault: string) {
   const f = join(vault, ".hromada-ignore");
-  if (!existsSync(f)) await writeFile(f, IGNORE_PRESET);
+  if (!existsSync(f)) await writeFile(f, ignorePreset());
 }
 
 /** The owner offers the folder to every device of its mesh that is not in it yet. */
@@ -167,12 +176,12 @@ function offerToMembers(mesh: Mesh, link: SyncLink, label: string, onError?: (e:
     }
   };
   const off = mesh.onMembers(look);
-  const timer = setInterval(look, 3000);
+  const timer = timers.setInterval(look, 3000);
   timer.unref?.();
   look();
   return () => {
     off();
-    clearInterval(timer);
+    timers.clearInterval(timer);
   };
 }
 
@@ -240,10 +249,10 @@ function peerStatus(mesh: Mesh, link: SyncLink, activity: Activity, role: "owner
     written = body;
     await writeFile(join(stateDir, "peers.json"), JSON.stringify({ at: Date.now(), me: mine(), peers: out }, null, 2)).catch(() => undefined);
   };
-  const timer = setInterval(() => void look(), 20_000);
+  const timer = timers.setInterval(() => void look(), 20_000);
   timer.unref?.();
   void look();
-  return () => clearInterval(timer);
+  return () => timers.clearInterval(timer);
 }
 
 function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "member", stop: (() => void) | undefined, o: { app: string; stateDir: string }): VaultSync {
@@ -293,13 +302,13 @@ export async function joinVaultSync(vault: string, code: string, o: VaultOptions
   const mesh = await joinMesh(invite, { ...meshOpts(vault, o), name: o.name ?? hostname() });
   try {
     const link = await new Promise<SyncLink>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timers.setTimeout(() => {
         off();
         reject(new SyncError("no_offer", "the other computer did not offer the vault (is Obsidian open there, with Hromada Sync on?)"));
       }, o.timeoutMs ?? 60_000);
       const off = onOffer(mesh, (offer) => {
         if (offer.folder !== folderId) return; // only the folder the code was for
-        clearTimeout(timer);
+        timers.clearTimeout(timer);
         off();
         const ok = o.confirm ? o.confirm({ from: offer.fromName ?? offer.from.slice(0, 8), label: offer.label ?? "vault", mode: offer.mode }) : Promise.resolve(true);
         ok.then(async (yes) => {
@@ -355,7 +364,11 @@ export async function openVaultSync(vault: string, saved: { folderId: string; ro
 /** Whether a vault was set up for sync on this computer. */
 export async function readSaved(file: string): Promise<{ folderId: string; role: "owner" | "member"; label?: string } | undefined> {
   try {
-    return JSON.parse(await readFile(file, "utf8"));
+    const v: unknown = JSON.parse(await readFile(file, "utf8"));
+    if (typeof v !== "object" || v === null) return undefined;
+    const { folderId, role, label } = v as Record<string, unknown>;
+    if (typeof folderId !== "string" || (role !== "owner" && role !== "member")) return undefined;
+    return { folderId, role, ...(typeof label === "string" ? { label } : {}) };
   } catch {
     return undefined;
   }

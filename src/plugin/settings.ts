@@ -4,6 +4,7 @@ import { connect } from "node:net";
 import { hostname } from "node:os";
 import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { L, ago, listNames } from "./i18n.js";
+import { destructive } from "./modals.js";
 import { ConflictsModal } from "./modals.js";
 import type HromadaSyncPlugin from "./main.js";
 
@@ -56,8 +57,7 @@ export class HromadaSettingTab extends PluginSettingTab {
             code = v;
           });
           t.inputEl.rows = 3;
-          t.inputEl.style.width = "100%";
-          t.inputEl.style.fontFamily = "var(--font-monospace)";
+          t.inputEl.addClass("hromada-mono");
         })
         .addButton((b) =>
           b.setButtonText(L("Підключити", "Connect")).onClick(async () => {
@@ -140,10 +140,9 @@ export class HromadaSettingTab extends PluginSettingTab {
 
     if (sync) {
       new Setting(c).setHeading().setName(L("Що не синхронізується", "What is not synced"));
-      c.createEl("p", { cls: "setting-item-description", text: L("Правила як у .gitignore, у файлі .hromada-ignore сховища (він сам синхронізується). Налаштування Obsidian (.obsidian/) поки лишаються на кожному комп'ютері.", "Rules like .gitignore, in the vault's .hromada-ignore (which syncs itself). Obsidian's settings (.obsidian/) stay on each computer for now.") });
+      c.createEl("p", { cls: "setting-item-description", text: L(`Правила як у .gitignore, у файлі .hromada-ignore сховища (він сам синхронізується). Налаштування Obsidian (${this.app.vault.configDir}/) поки лишаються на кожному комп'ютері.`, `Rules like .gitignore, in the vault's .hromada-ignore (which syncs itself). Obsidian's settings (${this.app.vault.configDir}/) stay on each computer for now.`) });
       const area = c.createEl("textarea", { attr: { rows: "6" } });
-      area.style.width = "100%";
-      area.style.fontFamily = "var(--font-monospace)";
+      area.addClass("hromada-mono");
       void this.app.vault.adapter.read(".hromada-ignore").then((t) => (area.value = t), () => (area.value = ""));
       new Setting(c).addButton((b) =>
         b.setButtonText(L("Зберегти правила", "Save the rules")).onClick(async () => {
@@ -169,7 +168,7 @@ export class HromadaSettingTab extends PluginSettingTab {
         .addButton((b) =>
           b
             .setButtonText(L("Від'єднати", "Unlink"))
-            .setWarning()
+            .then(destructive)
             .onClick(async () => {
               await p.unlink();
               this.display();
@@ -200,7 +199,7 @@ export class HromadaSettingTab extends PluginSettingTab {
     const on = peers.length > 0;
     row.setName(on ? `● ${L(`Підключено: ${peers.length}`, `Connected: ${peers.length}`)}` : `○ ${L("Немає з'єднання", "Not connected")}`);
     row.setDesc((on ? "" : L("Інший комп'ютер вимкнено, Obsidian там закрито, або мережа не пускає. ", "The other computer is off, Obsidian is closed there, or the network blocks it. ")) + L(`Остання зміна: ${ago(sync.activity.lastChange)} · перевірка: ${ago(sync.activity.lastPass)} · ${sync.role === "owner" ? "синхронізацію почато тут" : "підключено за кодом"}`, `Last change: ${ago(sync.activity.lastChange)} · last pass: ${ago(sync.activity.lastPass)} · ${sync.role === "owner" ? "sync started here" : "connected with a code"}`));
-    row.nameEl.style.color = on ? "var(--color-green)" : "";
+    row.nameEl.toggleClass("hromada-online", on);
     for (const q of sync.activity.peers) new Setting(el).setName(q.name).setDesc(`Hromada Sync ${q.app} · ${q.files} ${L("файлів", "files")} · ${L("остання зміна", "last change")} ${ago(q.lastChange)}`);
     const events = sync.activity.log.slice(-15).reverse();
     if (!events.length) return;

@@ -4,11 +4,11 @@
 import { hostname } from "node:os";
 import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
-import { clearOwnLocks, copyWrittenHere, createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+import { clearOwnLocks, copyWrittenHere, createVaultSync, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
 
 /** The previous instance's close, kept on the window across a plugin reload (an update by BRAT, off and on again): the
  * new instance waits for it before it opens the same folder. */
-const closing = globalThis as unknown as { __hromadaSyncClosing?: Promise<unknown> };
+const closing = window as unknown as { __hromadaSyncClosing?: Promise<unknown> };
 import { L, ago, listNames, originalOf } from "./i18n.js";
 import { AcceptModal, ConfirmModal, ConflictsModal, InviteModal, StopModal, WelcomeModal } from "./modals.js";
 import { HromadaSettingTab } from "./settings.js";
@@ -81,6 +81,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   override async onload(): Promise<void> {
+    useConfigDir(this.app.vault.configDir);
     this.status = this.addStatusBarItem();
     if (!nodeOk()) {
       this.status.setText(`Hromada: ${L("застарілий Obsidian (Node)", "Obsidian too old (Node)")}`);
@@ -112,12 +113,11 @@ export default class HromadaSyncPlugin extends Plugin {
     this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync || this.saved.folderId ? undefined : this.welcome())));
   }
 
-  override async onunload(): Promise<void> {
+  override onunload(): void {
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
-    const done = (this.sync?.close() ?? Promise.resolve()).catch(() => undefined);
-    closing.__hromadaSyncClosing = done;
+    // Obsidian does not wait for this: the next instance waits for `closing` before it opens the same folder
+    closing.__hromadaSyncClosing = (this.sync?.close() ?? Promise.resolve()).catch(() => undefined);
     this.sync = undefined;
-    await done;
   }
 
   /** The status bar's and the ribbon's menu: the state, and what can be done from it. */

@@ -1,6 +1,6 @@
 {
   "name": "hromada-obsidian",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Hromada Sync for Obsidian: the plugin and the background app, over hromada and @hromada/sync.",
@@ -14,10 +14,11 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "build": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs --minify",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "biome lint .",
-    "load-check": "node scripts/load-check.mjs"
+    "load-check": "node scripts/load-check.mjs",
+    "dev": "node esbuild.config.mjs"
   },
   "dependencies": {
     "@hromada/sync": "0.6.1",

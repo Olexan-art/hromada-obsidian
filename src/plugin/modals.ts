@@ -2,13 +2,17 @@
 // the trash. Plain Obsidian modals and settings rows, so they look like the rest of Obsidian in any theme.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type App, Modal, Notice, Setting, TFile } from "obsidian";
+import { type App, type ButtonComponent, Modal, Notice, Setting, TFile } from "obsidian";
 import type { Activity, OfferPreview } from "../core/vault.js";
 import { L, ago, originalOf } from "./i18n.js";
 
-const mono = (el: HTMLElement) => {
-  el.style.fontFamily = "var(--font-monospace)";
-  el.style.width = "100%";
+/** A text area for a code or rules: full width, monospace (styles.css). */
+const mono = (el: HTMLElement) => el.addClass("hromada-mono");
+
+/** A destructive button: `setDestructive` from Obsidian 1.13, the older `setWarning` before. */
+export const destructive = (b: ButtonComponent): ButtonComponent => {
+  const newer = (b as Partial<Pick<ButtonComponent, "setDestructive">>).setDestructive;
+  return newer ? newer.call(b) : b.setWarning();
 };
 
 /** `notes/plan.md` + "restored" -> `notes/plan (restored).md`. */
@@ -50,7 +54,7 @@ export class ConfirmModal extends Modal {
           this.answer = true;
           this.close();
         });
-        if (this.danger) b.setWarning();
+        if (this.danger) destructive(b);
         else b.setCta();
       });
   }
@@ -270,7 +274,7 @@ export interface ConflictHost {
 async function toTrash(app: App, file: TFile) {
   await app.fileManager.trashFile(file);
   const still = app.vault.getAbstractFileByPath(file.path);
-  if (still === file) await app.vault.trash(file, false);
+  if (still === file) await app.vault.adapter.trashLocal(file.path);
 }
 
 export class ConflictsModal extends Modal {
@@ -364,7 +368,7 @@ export class ConflictsModal extends Modal {
             }
             const dir = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
             if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
-            await this.app.vault.createBinary(target, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
+            await this.app.vault.createBinary(target, new Uint8Array(data).buffer);
             await this.host.markRestored(t.trash);
             new Notice(L(`Відновлено: ${target}`, `Restored: ${target}`));
             this.render();

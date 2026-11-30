@@ -35,6 +35,9 @@ const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Settin
 // in Obsidian the global timers are the browser's; the bundle must bring Node's own (the libraries call .unref())
 if (!readFileSync(file, "utf8").slice(0, 400).includes('require("node:timers")')) fail("main.js does not bring Node's timers (see esbuild.config.mjs)");
 
+// Obsidian runs the plugin in a window: its `window` is the global object there
+globalThis.window ??= globalThis;
+
 const module = { exports: {} };
 new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
 const mod = module.exports;

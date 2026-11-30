@@ -22,5 +22,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: node esbuild.config.mjs --minify
+      - run: npm run build
       - run: npm run load-check

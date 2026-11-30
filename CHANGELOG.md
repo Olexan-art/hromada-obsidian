@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased (0.1.1)
+## 0.1.1 - 2026-11-30
 
+After the Obsidian community directory's review of 0.1.0:
+
+- Styles from `styles.css` (now in the release), not set in code.
+- `npm run build` is the release build (minified), so building from source gives the released `main.js` byte for byte.
+- Obsidian's configuration folder from `Vault#configDir`, not assumed to be `.obsidian`.
+- The saved state checked field by field when read; `window` instead of `globalThis`; `onunload` returns nothing.
+- When the system trash keeps a file, it goes to the vault's own trash through the adapter.
+- Destructive buttons use `setDestructive()` on Obsidian 1.13 and later.
 - The language comes from Obsidian's own `getLanguage()`, not from `localStorage`.
 - The README says what the plugin uses on the computer and why: the file system directly (inside the vault only), the
   list of the vault's files, the clipboard (write only, the Copy button), the local network.

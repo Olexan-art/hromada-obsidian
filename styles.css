@@ -1,0 +1,12 @@
+/* Hromada Sync: the few styles of its own; everything else is Obsidian's, so it fits any theme. */
+
+/* a text area for an invitation code or the .hromada-ignore rules */
+.hromada-mono {
+  width: 100%;
+  font-family: var(--font-monospace);
+}
+
+/* "Connected" in the settings, when another computer is online */
+.hromada-online {
+  color: var(--color-green);
+}
