@@ -19,10 +19,10 @@ Only one process ever runs a folder; the other becomes a remote control. How the
 
 ## Install (test builds, Windows)
 
-Obsidian installed and opened at least once, then in PowerShell (Win+R, `powershell`, Enter):
+Obsidian installed and opened at least once, then press Win+R, paste this line and press Enter:
 
-```powershell
-irm https://github.com/Olexan-art/hromada-obsidian/releases/latest/download/install.ps1 -OutFile $env:TEMP\hromada-install.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\hromada-install.ps1
+```
+powershell -ExecutionPolicy Bypass -NoExit -Command "irm https://github.com/Olexan-art/hromada-obsidian/releases/latest/download/install.ps1 -OutFile $env:TEMP\h.ps1; & $env:TEMP\h.ps1"
 ```
 
 It asks which vault (or makes a new test vault), puts the plugin in, and - if you agree - installs
