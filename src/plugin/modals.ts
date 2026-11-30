@@ -11,6 +11,22 @@ const mono = (el: HTMLElement) => {
   el.style.width = "100%";
 };
 
+/** `notes/plan.md` + "restored" -> `notes/plan (restored).md`. */
+export function withSuffix(path: string, suffix: string): string {
+  const slash = path.lastIndexOf("/");
+  const dot = path.lastIndexOf(".");
+  return dot > slash + 1 ? `${path.slice(0, dot)} (${suffix})${path.slice(dot)}` : `${path} (${suffix})`;
+}
+
+/** A path no file uses yet: the one given, else with -2, -3... before the extension. */
+export function freePath(app: App, path: string): string {
+  if (!app.vault.getAbstractFileByPath(path)) return path;
+  const slash = path.lastIndexOf("/");
+  const dot = path.lastIndexOf(".");
+  const [stem, ext] = dot > slash + 1 ? [path.slice(0, dot), path.slice(dot)] : [path, ""];
+  for (let n = 2; ; n++) if (!app.vault.getAbstractFileByPath(`${stem}-${n}${ext}`)) return `${stem}-${n}${ext}`;
+}
+
 /** A question with two answers; closing the window is "no". */
 export class ConfirmModal extends Modal {
   private answer = false;
@@ -246,7 +262,7 @@ export class ConflictsModal extends Modal {
     const c = this.contentEl;
     c.empty();
     const copies = this.app.vault.getFiles().filter((f) => originalOf(f.path));
-    c.createEl("h4", { text: L(`Конфліктні копії (${copies.length})`, `Conflict copies (${copies.length})`) });
+    new Setting(c).setHeading().setName(L(`Конфліктні копії (${copies.length})`, `Conflict copies (${copies.length})`));
     if (!copies.length) c.createEl("p", { cls: "setting-item-description", text: L("Немає. Коли одну нотатку змінять на двох комп'ютерах одночасно, обидві версії збережуться, і тут з'явиться копія.", "None. When one note is changed on two computers at once, both versions are kept and a copy shows up here.") });
     for (const copy of copies) {
       const orig = this.app.vault.getAbstractFileByPath(originalOf(copy.path)!);
@@ -268,10 +284,13 @@ export class ConflictsModal extends Modal {
         );
         s.addButton((b) =>
           b.setButtonText(L("Залишити іншу", "Keep the other")).onClick(async () => {
-            // the other version into the note first, and only once that is written the copy goes
+            // yours is kept first (a copy, then moved to Obsidian's trash), then the other version is written into the
+            // note, and only once that is written the conflict copy goes: no moment holds neither version
+            const yours = await this.app.vault.copy(orig, freePath(this.app, withSuffix(orig.path, L("ваша версія", "your version"))));
             await this.app.vault.modifyBinary(orig, await this.app.vault.readBinary(copy));
             await this.app.fileManager.trashFile(copy);
-            new Notice(L("Залишено іншу версію; ваша — у кошику", "Kept the other; yours is in the trash"));
+            await this.app.fileManager.trashFile(yours);
+            new Notice(L("Залишено іншу версію; ваша — у кошику Obsidian", "Kept the other; yours is in Obsidian's trash"));
             this.render();
           }),
         );
@@ -288,7 +307,7 @@ export class ConflictsModal extends Modal {
       );
     }
     const trash = this.host.trashed().slice().sort((a, b) => b.time - a.time).slice(0, 50);
-    c.createEl("h4", { text: L(`Кошик синхронізації (${trash.length})`, `Sync trash (${trash.length})`) });
+    new Setting(c).setHeading().setName(L(`Кошик синхронізації (${trash.length})`, `Sync trash (${trash.length})`));
     c.createEl("p", { cls: "setting-item-description", text: L("Нотатки, які змінили або видалили з іншого комп'ютера: попередні версії лежать тут 30 днів.", "Notes changed or deleted from another computer: their previous versions stay here for 30 days.") });
     for (const t of trash) {
       new Setting(c)
@@ -301,9 +320,8 @@ export class ConflictsModal extends Modal {
             const data = await readFile(join(vault, t.trash));
             let target = t.path;
             if (this.app.vault.getAbstractFileByPath(target)) {
-              const dot = target.lastIndexOf(".");
               const stamp = new Date(t.time).toISOString().slice(0, 16).replace("T", " ").replace(":", "-");
-              target = `${dot > 0 ? target.slice(0, dot) : target} (${L("відновлено", "restored")} ${stamp})${dot > 0 ? target.slice(dot) : ""}`;
+              target = freePath(this.app, withSuffix(target, `${L("відновлено", "restored")} ${stamp}`));
             }
             const dir = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
             if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);

@@ -322,6 +322,21 @@ export async function unlinkVaultSync(vault: string, sync?: VaultSync): Promise<
   await rm(stateOf(vault), { recursive: true, force: true });
 }
 
+/** Locks this very process left behind (a plugin turned off and on, or reloaded by an update, in the same Obsidian
+ * window): once the previous instance's close has been waited for, a lock with this process's own PID can only be
+ * stale. Locks of other processes are never touched. */
+export async function clearOwnLocks(vault: string): Promise<string[]> {
+  const removed: string[] = [];
+  for (const f of [join(stateOf(vault), "lock"), join(meshDirOf(vault), "slot-0.lock")]) {
+    const pid = Number((await readFile(f, "utf8").catch(() => "")).trim());
+    if (pid === process.pid) {
+      await rm(f, { force: true });
+      removed.push(f);
+    }
+  }
+  return removed;
+}
+
 /** Opens a vault that syncs already (after a restart of Obsidian). */
 export async function openVaultSync(vault: string, saved: { folderId: string; role: "owner" | "member"; label?: string }, o: VaultOptions = {}): Promise<VaultSync> {
   const mesh = await createMesh(meshOpts(vault, o));

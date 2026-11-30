@@ -73,4 +73,4 @@ node esbuild.config.mjs --minify   # main.js
 npm run load-check                 # loads main.js the way Obsidian does and syncs two vaults
 ```
 
-How the plugin and the coming background app will share a vault: [docs/IPC.md](docs/IPC.md). Apache-2.0.
+How the plugin and the coming background app will share a vault: [docs/IPC.md](docs/IPC.md). Apache-2.0. [Українською](README.uk.md)

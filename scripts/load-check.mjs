@@ -93,6 +93,36 @@ try {
   if (existsSync(join(vc, ".obsidian", "plugins", "hromada-sync", "data", "state", "mesh")) || existsSync(join(vc, ".hromada-ignore"))) fail("a declined invitation left state behind");
   console.log(`declined: the preview named ${seen.from} and ${seen.label}; nothing was written`);
 
+  // a member of the mesh with no replica of the folder (it joined, never accepted): the status is refused to it
+  const vg = join(root, "outsider");
+  await mkdir(vg, { recursive: true });
+  const outsider = await mod.joinMesh(mod.decodeCode(mod.newCode(a)).invite, { dir: join(vg, "mesh"), name: "outsider" });
+  try {
+    await until("the outsider meets the desktop", () => outsider.members().some((m) => m.name === "desktop"), 20_000);
+    const desk = outsider.members().find((m) => m.name === "desktop");
+    const got = await outsider.call(desk.dev, "pvm-hsync-status", {}, { timeoutMs: 5000 }).then(() => "answered", () => "refused");
+    if (got !== "refused") fail("the status was told to a member with no replica of the folder");
+    console.log("status: refused to a mesh member with no replica of the folder");
+  } finally {
+    await outsider.stop();
+  }
+
+  // closed and opened again at once (the plugin reloaded by an update, or off and on): no "locked", the same replica
+  const principal = a.link.folder.replica.principal;
+  await a.close();
+  a = await mod.openVaultSync(va, { folderId: a.folderId, role: "owner", label: "Test vault" }, { name: "desktop", every: 2000, app: "check-a" });
+  if (a.link.folder.replica.principal !== principal) fail("reopening made another replica");
+  // a lock this process left behind is cleared, another process's never
+  await a.close();
+  await writeFile(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "lock"), String(process.pid));
+  const cleared = await mod.clearOwnLocks(va);
+  if (cleared.length !== 1) fail(`own stale lock not cleared (${cleared.length})`);
+  await writeFile(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "lock"), "1");
+  if ((await mod.clearOwnLocks(va)).length !== 0) fail("cleared a lock of another process");
+  await rm(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "lock"), { force: true });
+  a = await mod.openVaultSync(va, { folderId: a.folderId, role: "owner", label: "Test vault" }, { name: "desktop", every: 2000, app: "check-a" });
+  console.log("reopen: closed and opened again at once, the same replica; only this process's own stale lock is cleared");
+
   // unlinking the laptop: its notes stay, its sync state goes
   await mod.unlinkVaultSync(vb, b);
   b = undefined;

@@ -3,7 +3,11 @@
 // pass runs every minute as a safety net. The status bar says what is going on; a click opens a menu with the rest.
 import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
-import { createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+import { clearOwnLocks, createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+
+/** The previous instance's close, kept on the window across a plugin reload (an update by BRAT, off and on again): the
+ * new instance waits for it before it opens the same folder. */
+const closing = globalThis as unknown as { __hromadaSyncClosing?: Promise<unknown> };
 import { L, ago, listNames, originalOf } from "./i18n.js";
 import { AcceptModal, ConfirmModal, ConflictsModal, InviteModal, StopModal, WelcomeModal } from "./modals.js";
 import { HromadaSettingTab } from "./settings.js";
@@ -89,8 +93,10 @@ export default class HromadaSyncPlugin extends Plugin {
 
   override async onunload(): Promise<void> {
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
-    await this.sync?.close().catch(() => undefined);
+    const done = (this.sync?.close() ?? Promise.resolve()).catch(() => undefined);
+    closing.__hromadaSyncClosing = done;
     this.sync = undefined;
+    await done;
   }
 
   /** The status bar's and the ribbon's menu: the state, and what can be done from it. */
@@ -157,6 +163,10 @@ export default class HromadaSyncPlugin extends Plugin {
     const vault = this.vaultPath;
     if (!this.saved.folderId || !this.saved.role || !vault) return;
     try {
+      // a previous instance of this plugin in this window (reloaded by an update, or turned off and on) closes first;
+      // whatever it could not release, with this process's own PID, is stale
+      await closing.__hromadaSyncClosing;
+      await clearOwnLocks(vault);
       const saved = { folderId: this.saved.folderId, role: this.saved.role, ...(this.saved.label ? { label: this.saved.label } : {}) };
       this.attach(await openVaultSync(vault, saved, this.opts(confirmRoot ? { confirmRoot: true } : {})));
     } catch (e) {
@@ -313,4 +323,5 @@ export default class HromadaSyncPlugin extends Plugin {
 
 export { selfCheck };
 // for scripts/load-check.mjs: the core as bundled, driven without Obsidian
-export { createVaultSync, joinVaultSync, newCode, unlinkVaultSync } from "../core/vault.js";
+export { clearOwnLocks, createVaultSync, decodeCode, joinVaultSync, newCode, openVaultSync, unlinkVaultSync } from "../core/vault.js";
+export { joinMesh } from "hromada/mesh";
