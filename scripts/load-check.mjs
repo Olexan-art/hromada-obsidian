@@ -23,9 +23,10 @@ class Notice {}
 class Setting {}
 class FileSystemAdapter {}
 class App {}
+class Menu {}
 class PluginSettingTab {}
 const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab } : nodeRequire(id));
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {} } : nodeRequire(id));
 
 const module = { exports: {} };
 new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
@@ -77,6 +78,27 @@ try {
   console.log("status: the desktop sees " + a.activity.peers.map((p) => p.name + " " + p.app + ", " + p.files + " files").join("; "));
   console.log("activity: " + b.activity.log.map((e) => e.kind + (e.paths ? ":" + e.paths.join("|") : e.peer ? ":" + e.peer : "")).join(", "));
   console.log("two vaults: the code connected them, notes went both ways, .obsidian/ stayed on each computer");
+
+  // a third computer sees the invitation and declines it: nothing of the folder or the mesh is left there
+  const vc = join(root, "declined");
+  await mkdir(vc, { recursive: true });
+  await writeFile(join(vc, "mine.md"), "mine");
+  let seen;
+  const declined = await mod.joinVaultSync(vc, mod.newCode(a), { name: "guest", timeoutMs: 30_000, confirm: async (offer) => {
+        seen = offer;
+        return false;
+      } }).then(() => "accepted", (e) => e.code);
+  if (declined !== "declined") fail(`declining gave ${declined}`);
+  if (seen?.from !== "desktop" || seen?.label !== "Test vault") fail(`the preview said ${JSON.stringify(seen)}`);
+  if (existsSync(join(vc, ".obsidian", "plugins", "hromada-sync", "data", "state", "mesh")) || existsSync(join(vc, ".hromada-ignore"))) fail("a declined invitation left state behind");
+  console.log(`declined: the preview named ${seen.from} and ${seen.label}; nothing was written`);
+
+  // unlinking the laptop: its notes stay, its sync state goes
+  await mod.unlinkVaultSync(vb, b);
+  b = undefined;
+  if (!existsSync(join(vb, "Welcome.md"))) fail("unlinking removed a note");
+  if (existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state"))) fail("unlinking left the sync state");
+  console.log("unlinked: the notes stayed, the state went");
 } finally {
   await b?.close().catch(() => {});
   await a?.close().catch(() => {});

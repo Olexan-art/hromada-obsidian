@@ -10,7 +10,7 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createMesh, joinMesh, type Mesh } from "hromada/mesh";
 import { SyncError, accept, onOffer, syncFolder, type SyncLink } from "@hromada/sync";
 
@@ -107,8 +107,25 @@ export interface VaultOptions {
   every?: number;
   /** This app's version, told to the user's other computers (the status they can see). */
   app?: string;
+  /** A relay the user runs (npx hromada relay --token ...), for computers that cannot reach each other directly. */
+  relay?: { host: string; port: number; token?: string };
+  /** Keep only the version from before a burst of replacements in the trash (ms; default 60 s: someone typing on another
+   * computer saves every second or two). 0 keeps every replaced version. */
+  trashBurstMs?: number;
+  /** The vault's folder was moved or restored on purpose: take it as it is now (after a root_changed stop). */
+  confirmRoot?: boolean;
   onError?: (e: unknown) => void;
 }
+
+/** What an invitation says, shown to the person before anything is written. */
+export interface OfferPreview {
+  from: string;
+  label: string;
+  mode: string;
+}
+
+const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
+const linkOpts = (vault: string, o: VaultOptions) => ({ stateDir: stateOf(vault), every: o.every ?? 60_000, trashBurstMs: o.trashBurstMs ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
 
 const stateOf = (vault: string) => join(vault, ...STATE_REL.split("/"));
 const meshDirOf = (vault: string) => join(stateOf(vault), "mesh");
@@ -249,9 +266,9 @@ function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "mem
 /** Starts syncing this vault as a new folder; returns it and a one-use code for the next computer (10 minutes). */
 export async function createVaultSync(vault: string, label: string, o: VaultOptions = {}): Promise<{ sync: VaultSync; code: string }> {
   await writeIgnore(vault);
-  const mesh = await createMesh({ dir: meshDirOf(vault), name: o.name ?? hostname() });
+  const mesh = await createMesh({ ...meshOpts(vault, o), name: o.name ?? hostname() });
   try {
-    const link = await syncFolder(mesh, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, label, ...(o.onError ? { onError: o.onError } : {}) });
+    const link = await syncFolder(mesh, { path: vault, label, ...linkOpts(vault, o) });
     const stop = offerToMembers(mesh, link, label, o.onError);
     await link.syncNow();
     return { sync: wrap(mesh, link, link.folderHex, "owner", stop, { app: o.app ?? "?", stateDir: stateOf(vault) }), code: encodeCode(mesh.createInvite({ ttl: "10m" }), link.folderHex) };
@@ -267,11 +284,11 @@ export function newCode(sync: VaultSync): string {
   return encodeCode(sync.mesh.createInvite({ ttl: "10m" }), sync.folderId);
 }
 
-/** Joins with a code from another computer: this vault becomes a replica of that folder. */
-export async function joinVaultSync(vault: string, code: string, o: VaultOptions & { timeoutMs?: number } = {}): Promise<VaultSync> {
+/** Joins with a code from another computer: this vault becomes a replica of that folder. With `confirm`, the person sees
+ * who invites and what before anything of the folder is written; a no undoes the joining (the mesh's state here goes). */
+export async function joinVaultSync(vault: string, code: string, o: VaultOptions & { timeoutMs?: number; confirm?: (offer: OfferPreview) => Promise<boolean> } = {}): Promise<VaultSync> {
   const { invite, folderId } = decodeCode(code);
-  await writeIgnore(vault);
-  const mesh = await joinMesh(invite, { dir: meshDirOf(vault), name: o.name ?? hostname() });
+  const mesh = await joinMesh(invite, { ...meshOpts(vault, o), name: o.name ?? hostname() });
   try {
     const link = await new Promise<SyncLink>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -282,21 +299,34 @@ export async function joinVaultSync(vault: string, code: string, o: VaultOptions
         if (offer.folder !== folderId) return; // only the folder the code was for
         clearTimeout(timer);
         off();
-        accept(mesh, offer, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) }).then(resolve, reject);
+        const ok = o.confirm ? o.confirm({ from: offer.fromName ?? offer.from.slice(0, 8), label: offer.label ?? "vault", mode: offer.mode }) : Promise.resolve(true);
+        ok.then(async (yes) => {
+          if (!yes) throw new SyncError("declined", "the invitation was declined: nothing was written");
+          await writeIgnore(vault);
+          return accept(mesh, offer, { path: vault, ...linkOpts(vault, o) });
+        }).then(resolve, reject);
       });
     });
     return wrap(mesh, link, folderId, "member", undefined, { app: o.app ?? "?", stateDir: stateOf(vault) });
   } catch (e) {
     await mesh.stop();
+    // nothing of the folder was opened here: the joining itself is undone, so the code's computer is not half-joined
+    if (!existsSync(join(stateOf(vault), "folder.json"))) await rm(meshDirOf(vault), { recursive: true, force: true }).catch(() => undefined);
     throw e;
   }
 }
 
+/** Stops syncing this vault on this computer: the notes stay, this computer's sync state (its keys, the log) goes. */
+export async function unlinkVaultSync(vault: string, sync?: VaultSync): Promise<void> {
+  await sync?.close().catch(() => undefined);
+  await rm(stateOf(vault), { recursive: true, force: true });
+}
+
 /** Opens a vault that syncs already (after a restart of Obsidian). */
 export async function openVaultSync(vault: string, saved: { folderId: string; role: "owner" | "member"; label?: string }, o: VaultOptions = {}): Promise<VaultSync> {
-  const mesh = await createMesh({ dir: meshDirOf(vault), ...(o.name ? { name: o.name } : {}) });
+  const mesh = await createMesh(meshOpts(vault, o));
   try {
-    const link = await syncFolder(mesh, { path: vault, id: saved.folderId, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
+    const link = await syncFolder(mesh, { path: vault, id: saved.folderId, ...linkOpts(vault, o), ...(o.confirmRoot ? { confirmRoot: true } : {}) });
     const stop = saved.role === "owner" ? offerToMembers(mesh, link, saved.label ?? "vault", o.onError) : undefined;
     return wrap(mesh, link, saved.folderId, saved.role, stop, { app: o.app ?? "?", stateDir: stateOf(vault) });
   } catch (e) {

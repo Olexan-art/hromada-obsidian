@@ -1,107 +1,78 @@
-// The Obsidian plugin, step 2.1 (first cut): start syncing this vault, connect another computer with a code, keep
-// syncing while Obsidian is open. Obsidian's vault events become passes over just those paths; a full pass runs every
-// minute as a safety net. The status bar says what is going on.
-import { type App, FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting, type TAbstractFile } from "obsidian";
+// The Obsidian plugin: start syncing a vault, connect another computer with a code, and keep the computers in step
+// while Obsidian is open. Obsidian's vault events become passes over just those paths (after ~2.5 s of quiet); a full
+// pass runs every minute as a safety net. The status bar says what is going on; a click opens a menu with the rest.
+import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
-import { createVaultSync, joinVaultSync, newCode, openVaultSync, type VaultSync } from "../core/vault.js";
+import { createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+import { L, ago, listNames, originalOf } from "./i18n.js";
+import { AcceptModal, ConfirmModal, ConflictsModal, InviteModal, StopModal, WelcomeModal } from "./modals.js";
+import { HromadaSettingTab } from "./settings.js";
 
-interface Saved {
-  folderId: string;
-  role: "owner" | "member";
+export interface Saved {
+  folderId?: string;
+  role?: "owner" | "member";
   label?: string;
-  /** Show a short notice when notes arrive from another computer (default on). */
+  /** A short notice when notes arrive from another computer (default on). */
   notify?: boolean;
+  /** The user's own relay, for computers that cannot reach each other directly. */
+  relay?: { host: string; port: number; token?: string };
 }
-
-/** "12 s ago", "3 min ago", "at 14:05". */
-export function ago(t: number, now = Date.now()): string {
-  if (!t) return uk ? "ще нічого" : "nothing yet";
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 5) return uk ? "щойно" : "just now";
-  if (s < 60) return uk ? `${s} с тому` : `${s} s ago`;
-  if (s < 3600) return uk ? `${Math.round(s / 60)} хв тому` : `${Math.round(s / 60)} min ago`;
-  const d = new Date(t);
-  return (uk ? "о " : "at ") + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-const listNames = (paths: string[]) => (paths.length <= 3 ? paths.map((p) => "«" + p.replace(/.md$/, "") + "»").join(", ") : (uk ? `${paths.length} файлів` : `${paths.length} files`));
-
-const uk = (() => {
-  try {
-    return (window.localStorage.getItem("language") ?? "").startsWith("uk");
-  } catch {
-    return false;
-  }
-})();
-const T = {
-  idle: uk ? "Hromada: не налаштовано" : "Hromada: not set up",
-  synced: (n: number) => (n > 0 ? (uk ? `Hromada: підключено (${n})` : `Hromada: connected (${n})`) : uk ? "Hromada: немає з'єднання" : "Hromada: not connected"),
-  syncing: uk ? "Hromada: синхронізація…" : "Hromada: syncing…",
-  stopped: (c: string) => (uk ? `Hromada: зупинено (${c})` : `Hromada: stopped (${c})`),
-  oldNode: uk ? "Hromada: застарілий Node" : "Hromada: Node too old",
-  create: uk ? "Почати синхронізацію цього сховища" : "Start syncing this vault",
-  join: uk ? "Підключити це сховище за кодом" : "Connect this vault with a code",
-  code: uk ? "Показати код для нового комп'ютера" : "Show a code for another computer",
-  now: uk ? "Синхронізувати зараз" : "Sync now",
-  check: uk ? "Самоперевірка (мережа й синхронізація в тимчасовій теці)" : "Self-check (mesh and sync in a temporary folder)",
-};
 
 export default class HromadaSyncPlugin extends Plugin {
   sync?: VaultSync;
+  saved: Saved = {};
   status?: HTMLElement;
+  /** A safety stop in force (mass_change, root_changed, locked): passes wait for the person's answer. */
+  stopped?: { code: string; message: string };
   pending = new Set<string>();
   flushTimer?: number;
   firstPending = 0;
+  private shown = new Set<string>();
 
   get vaultPath(): string | undefined {
     const a = this.app.vault.adapter;
     return a instanceof FileSystemAdapter ? a.getBasePath() : undefined;
   }
 
-  setStatus(text: string) {
-    this.status?.setText(text);
+  opts(extra: Partial<VaultOptions> = {}): VaultOptions {
+    return { onError: this.onError, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...extra };
+  }
+
+  conflicts(): number {
+    return this.app.vault.getFiles().filter((f) => originalOf(f.path)).length;
+  }
+
+  trashed() {
+    return this.sync ? [...this.sync.link.folder.trashed()] : [];
   }
 
   showStatus() {
-    if (!this.sync) return this.setStatus(T.idle);
-    const n = this.sync.link.peers().length;
-    const when = this.sync.activity.lastChange;
-    this.setStatus(n > 0 ? `Hromada ● ${n} · ${uk ? "оновлено" : "updated"} ${ago(when)}` : `Hromada ○ ${uk ? "немає з'єднання" : "not connected"}`);
-  }
-
-  saved?: Saved;
-  /** A sync just started or opened: listen to what it does (notices for notes that arrive, the status at once). */
-  attach(sync: VaultSync) {
-    this.sync = sync;
-    sync.activity.on((e) => {
-      this.showStatus();
-      if (e.kind === "received" && e.paths?.length && this.saved?.notify !== false) new Notice((uk ? "Hromada: отримано " : "Hromada: received ") + listNames(e.paths), 4000);
-      if (e.kind === "peer_on") new Notice((uk ? "Hromada: підключився " : "Hromada: connected ") + (e.peer ?? ""), 3000);
-    });
-    this.showStatus();
-  }
-
-  openSettings() {
-    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
-    if (!s) return this.home();
-    s.open();
-    s.openTabById(this.manifest.id);
+    const n = this.conflicts();
+    const tail = n ? ` · ⚠ ${n}` : "";
+    if (this.stopped) return this.status?.setText(`Hromada ⚠ ${L("зупинено", "stopped")}${tail}`);
+    if (!this.sync) return this.status?.setText(`Hromada: ${L("не налаштовано", "not set up")}`);
+    const peers = this.sync.link.peers().length;
+    this.status?.setText(peers > 0 ? `Hromada ● ${peers} · ${L("оновлено", "updated")} ${ago(this.sync.activity.lastChange)}${tail}` : `Hromada ○ ${L("немає з'єднання", "not connected")}${tail}`);
   }
 
   override async onload(): Promise<void> {
     this.status = this.addStatusBarItem();
     if (!nodeOk()) {
-      this.setStatus(T.oldNode);
+      this.status.setText(`Hromada: ${L("застарілий Obsidian (Node)", "Obsidian too old (Node)")}`);
       return;
     }
-    this.setStatus(T.idle);
+    this.saved = ((await this.loadData()) as Saved | null) ?? {};
     this.addSettingTab(new HromadaSettingTab(this.app, this));
-    this.addCommand({ id: "create", name: T.create, callback: () => this.create() });
-    this.addCommand({ id: "join", name: T.join, callback: () => new CodeModal(this.app, (code) => this.join(code)).open() });
-    this.addCommand({ id: "code", name: T.code, callback: () => this.showCode() });
-    this.addCommand({ id: "sync-now", name: T.now, callback: () => this.pass() });
+    this.status.addClass("mod-clickable");
+    this.status.onClickEvent((e) => this.menu(e));
+    this.addRibbonIcon("refresh-cw", "Hromada Sync", (e) => this.menu(e));
+    this.addCommand({ id: "sync-now", name: L("Синхронізувати зараз", "Sync now"), callback: () => void this.pass() });
+    this.addCommand({ id: "add-computer", name: L("Підключити ще один комп'ютер", "Connect one more computer"), callback: () => this.invite() });
+    this.addCommand({ id: "conflicts", name: L("Конфлікти й кошик", "Conflicts and the trash"), callback: () => new ConflictsModal(this.app, this).open() });
+    this.addCommand({ id: "start", name: L("Почати або підключити синхронізацію", "Start or connect sync"), callback: () => this.welcome() });
     this.addCommand({
       id: "self-check",
-      name: T.check,
+      name: L("Самоперевірка", "Self-check"),
       callback: async () => {
         const r = await selfCheck();
         new Notice(`Hromada self-check ${r.ok ? "passed" : "failed"}\n${r.steps.join("\n")}${r.error ? `\n${r.error}` : ""}`, 15_000);
@@ -112,17 +83,8 @@ export default class HromadaSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (f: TAbstractFile) => this.changed(f.path)));
     this.registerEvent(this.app.vault.on("rename", (f: TAbstractFile, old: string) => this.changed(f.path, old)));
     this.registerInterval(window.setInterval(() => this.showStatus(), 2000));
-    // one place to start: the ribbon icon, and the same window on the first start of a vault not set up yet
-    this.addRibbonIcon("refresh-cw", "Hromada Sync", () => this.home());
-    this.status.addClass("mod-clickable");
-    this.status.onClickEvent(() => this.openSettings());
-    this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync ? undefined : this.home())));
-  }
-
-  /** Not set up: the welcome window (start, or connect with a code). Set up: a code for the next computer. */
-  home() {
-    if (this.sync) return this.sync.role === "owner" ? this.showCode() : new Notice(T.synced(this.sync.link.peers().length));
-    new WelcomeModal(this.app, () => void this.create(), (code) => void this.join(code)).open();
+    this.showStatus();
+    this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync || this.saved.folderId ? undefined : this.welcome())));
   }
 
   override async onunload(): Promise<void> {
@@ -131,335 +93,224 @@ export default class HromadaSyncPlugin extends Plugin {
     this.sync = undefined;
   }
 
-  onError = (e: unknown) => console.warn("[hromada-sync]", e);
-
-  async reopen() {
-    const saved = (await this.loadData()) as Saved | null;
-    const vault = this.vaultPath;
-    if (!saved?.folderId || !vault) return;
-    try {
-      this.saved = saved;
-      this.attach(await openVaultSync(vault, saved, { onError: this.onError, app: this.manifest.version }));
-    } catch (e) {
-      this.fail(e);
+  /** The status bar's and the ribbon's menu: the state, and what can be done from it. */
+  menu(evt: MouseEvent) {
+    const m = new Menu();
+    const peers = this.sync?.link.peers().length ?? 0;
+    const state = this.stopped
+      ? L("Синхронізацію зупинено — потрібне ваше рішення", "Sync stopped: your answer is needed")
+      : this.sync
+        ? peers
+          ? L(`Підключено: ${peers} · оновлено ${ago(this.sync.activity.lastChange)}`, `Connected: ${peers} · updated ${ago(this.sync.activity.lastChange)}`)
+          : L("Немає з'єднання з іншими комп'ютерами", "Not connected to the other computers")
+        : L("Синхронізацію не налаштовано", "Sync is not set up");
+    m.addItem((i) => i.setTitle(state).setIcon(this.stopped ? "alert-triangle" : peers ? "check-circle" : "circle").setDisabled(!this.stopped).onClick(() => this.resume()));
+    for (const p of this.sync?.activity.peers ?? []) m.addItem((i) => i.setTitle(`${p.name} · Hromada ${p.app}`).setIcon("monitor").setDisabled(true));
+    m.addSeparator();
+    if (!this.sync) m.addItem((i) => i.setTitle(L("Почати або підключити…", "Start or connect…")).setIcon("play").onClick(() => this.welcome()));
+    else {
+      m.addItem((i) => i.setTitle(L("Синхронізувати зараз", "Sync now")).setIcon("refresh-cw").onClick(() => void this.pass()));
+      if (this.sync.role === "owner") m.addItem((i) => i.setTitle(L("Підключити ще один комп'ютер…", "Connect one more computer…")).setIcon("plus").onClick(() => this.invite()));
+      const n = this.conflicts();
+      m.addItem((i) => i.setTitle(n ? L(`Конфлікти (${n}) і кошик…`, `Conflicts (${n}) and the trash…`) : L("Кошик синхронізації…", "Sync trash…")).setIcon(n ? "alert-triangle" : "trash").onClick(() => new ConflictsModal(this.app, this).open()));
     }
+    m.addItem((i) => i.setTitle(L("Налаштування…", "Settings…")).setIcon("settings").onClick(() => this.openSettings()));
+    m.showAtMouseEvent(evt);
   }
 
-  fail(e: unknown) {
-    const code = (e as { code?: string })?.code ?? "error";
-    this.setStatus(T.stopped(code));
-    new Notice(`Hromada Sync: ${(e as Error)?.message ?? String(e)}`, 12_000);
-    console.error("[hromada-sync]", e);
+  openSettings() {
+    const s = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    if (!s) return;
+    s.open();
+    s.openTabById(this.manifest.id);
+  }
+
+  welcome() {
+    if (this.sync) return this.openSettings();
+    new WelcomeModal(this.app, () => void this.create(), (code) => void this.join(code)).open();
+  }
+
+  invite() {
+    const sync = this.sync;
+    if (!sync) return this.welcome();
+    if (sync.role !== "owner") return void new Notice(L("Коди видає комп'ютер, на якому синхронізацію почали.", "Codes come from the computer where sync was started."));
+    new InviteModal(this.app, () => newCode(sync), sync.activity).open();
+  }
+
+  /** A sync just started or opened: notices for notes that arrive, the status at once. */
+  attach(sync: VaultSync) {
+    this.sync = sync;
+    this.stopped = undefined;
+    sync.activity.on((e) => {
+      this.showStatus();
+      if (e.kind === "received" && e.paths?.length && this.saved.notify !== false) new Notice(L("Hromada: отримано ", "Hromada: received ") + listNames(e.paths), 4000);
+      if (e.kind === "peer_on") new Notice(L("Hromada: підключився ", "Hromada: connected ") + (e.peer ?? ""), 3000);
+    });
+    this.showStatus();
+  }
+
+  async save() {
+    await this.saveData(this.saved);
+  }
+
+  async reopen(confirmRoot = false) {
+    const vault = this.vaultPath;
+    if (!this.saved.folderId || !this.saved.role || !vault) return;
+    try {
+      const saved = { folderId: this.saved.folderId, role: this.saved.role, ...(this.saved.label ? { label: this.saved.label } : {}) };
+      this.attach(await openVaultSync(vault, saved, this.opts(confirmRoot ? { confirmRoot: true } : {})));
+    } catch (e) {
+      this.handle(e);
+    }
   }
 
   async create() {
     const vault = this.vaultPath;
-    if (!vault || this.sync) return void new Notice(this.sync ? (uk ? "Це сховище вже синхронізується" : "This vault syncs already") : "Desktop only");
+    if (!vault || this.sync) return;
     try {
-      this.setStatus(T.syncing);
+      this.status?.setText(`Hromada: ${L("запуск…", "starting…")}`);
       const label = this.app.vault.getName();
-      const { sync, code } = await createVaultSync(vault, label, { onError: this.onError, app: this.manifest.version });
-      this.saved = { folderId: sync.folderId, role: "owner", label };
-      await this.saveData(this.saved);
+      const { sync, code } = await createVaultSync(vault, label, this.opts());
+      this.saved = { ...this.saved, folderId: sync.folderId, role: "owner", label };
+      await this.save();
       this.attach(sync);
-      new CodeShowModal(this.app, code).open();
+      let first: string | undefined = code;
+      new InviteModal(
+        this.app,
+        () => {
+          const c = first ?? newCode(sync);
+          first = undefined;
+          return c;
+        },
+        sync.activity,
+      ).open();
     } catch (e) {
-      this.fail(e);
-    }
-  }
-
-  showCode() {
-    if (!this.sync) return void new Notice(T.idle);
-    try {
-      new CodeShowModal(this.app, newCode(this.sync)).open();
-    } catch (e) {
-      this.fail(e);
+      this.handle(e);
     }
   }
 
   async join(code: string) {
     const vault = this.vaultPath;
-    if (!vault || this.sync) return void new Notice(this.sync ? (uk ? "Це сховище вже синхронізується" : "This vault syncs already") : "Desktop only");
+    if (!vault || this.sync) return;
     try {
-      this.setStatus(uk ? "Hromada: підключення…" : "Hromada: connecting…");
-      const sync = await joinVaultSync(vault, code, { onError: this.onError, app: this.manifest.version });
-      this.saved = { folderId: sync.folderId, role: "member" };
-      await this.saveData(this.saved);
+      this.status?.setText(`Hromada: ${L("підключення…", "connecting…")}`);
+      const local = this.app.vault.getFiles().length;
+      const sync = await joinVaultSync(vault, code, { ...this.opts(), confirm: (offer) => new AcceptModal(this.app, offer, local).ask() });
+      this.saved = { ...this.saved, folderId: sync.folderId, role: "member" };
+      await this.save();
       this.attach(sync);
-      new Notice(uk ? "Підключено. Нотатки надходять." : "Connected. Notes are arriving.", 8000);
+      new Notice(L("Підключено. Нотатки надходять.", "Connected. Notes are arriving."), 6000);
     } catch (e) {
-      this.fail(e);
+      if ((e as { code?: string }).code === "declined") {
+        new Notice(L("Запрошення відхилено: нічого не записано.", "Invitation declined: nothing was written."));
+        this.showStatus();
+        return;
+      }
+      this.handle(e);
     }
   }
 
-  /** A path Obsidian saw change: gathered for a second, then one pass over just those paths. */
+  /** Stops syncing this vault here: the notes stay, this computer's keys and log go. */
+  async unlink() {
+    const vault = this.vaultPath;
+    if (!vault) return;
+    const yes = await new ConfirmModal(this.app, L("Від'єднати це сховище?", "Unlink this vault?"), L("Синхронізація цього сховища на цьому комп'ютері зупиниться. Усі нотатки лишаться на місці. Щоб підключити знову, знадобиться новий код.", "Sync of this vault stops on this computer. All notes stay. To connect again you will need a new code."), L("Від'єднати", "Unlink"), true).ask();
+    if (!yes) return;
+    await unlinkVaultSync(vault, this.sync);
+    this.sync = undefined;
+    this.stopped = undefined;
+    this.saved = { ...(this.saved.notify !== undefined ? { notify: this.saved.notify } : {}), ...(this.saved.relay ? { relay: this.saved.relay } : {}) };
+    await this.save();
+    this.showStatus();
+    new Notice(L("Від'єднано. Нотатки на місці.", "Unlinked. The notes are where they were."));
+  }
+
+  /** The relay changed: the mesh opens again with it. */
+  async applyRelay(relay?: { host: string; port: number; token?: string }) {
+    if (relay) this.saved.relay = relay;
+    else delete this.saved.relay;
+    await this.save();
+    if (this.sync) {
+      await this.sync.close().catch(() => undefined);
+      this.sync = undefined;
+      await this.reopen();
+    }
+  }
+
+  onError = (e: unknown) => {
+    const code = (e as { code?: string })?.code;
+    if (code === "mass_change" || code === "root_changed" || code === "locked") this.handle(e);
+    else console.warn("[hromada-sync]", e);
+  };
+
+  /** What went wrong, told plainly - the safety stops as a choice, the safe one first. */
+  handle(e: unknown) {
+    const code = (e as { code?: string })?.code ?? "error";
+    const message = (e as Error)?.message ?? String(e);
+    console.error("[hromada-sync]", e);
+    if (code === "mass_change" || code === "root_changed" || code === "locked") {
+      this.stopped = { code, message };
+      this.showStatus();
+      if (this.shown.has(code)) return;
+      this.shown.add(code);
+      const done = () => this.shown.delete(code);
+      if (code === "mass_change")
+        new StopModal(this.app, L("Синхронізацію призупинено", "Sync paused"), L("Зникло або змінилося дуже багато нотаток одразу. Щоб це випадково не стерло їх на інших комп'ютерах, нічого не відправлено.", "A great many notes vanished or changed at once. So that this cannot wipe them on the other computers, nothing was sent."), message, L("Залишити на паузі", "Keep paused"), L("Я справді це зробив — продовжити", "I really did this — go on"), () => void this.confirmMass().finally(done), done).open();
+      else if (code === "root_changed")
+        new StopModal(this.app, L("Тека сховища змінилася", "The vault's folder changed"), L("Тека сховища вже не та, що синхронізувалась (диск від'єднано, теку перенесено або відновлено з копії). Поки ви не вирішите, синхронізація стоїть і нічого не видаляє.", "The vault's folder is not the one that was synced (a disk unplugged, the folder moved or restored). Until you decide, sync waits and deletes nothing."), message, L("Почекати", "Wait"), L("Це та сама тека — продовжити", "It is the same folder — go on"), () => void this.reopen(true).finally(done), done).open();
+      else
+        new StopModal(this.app, L("Сховище синхронізує інша програма", "Another program syncs this vault"), L("Це сховище вже веде інший процес (інше вікно Obsidian або фонова програма Hromada). Два процеси ніколи не пишуть одну теку.", "Another process runs this vault (another Obsidian window or the background Hromada app). Two processes never write one folder."), message, L("Залишити як є", "Leave it"), L("Перевірити знову", "Check again"), () => void this.reopen().finally(done), done).open();
+      return;
+    }
+    this.showStatus();
+    new Notice(`Hromada Sync: ${message}`, 10_000);
+  }
+
+  resume() {
+    if (!this.stopped) return;
+    const e = Object.assign(new Error(this.stopped.message), { code: this.stopped.code });
+    this.shown.delete(this.stopped.code);
+    this.handle(e);
+  }
+
+  async confirmMass() {
+    if (!this.sync) return;
+    try {
+      await this.sync.link.syncNow({ confirmMass: true });
+      this.stopped = undefined;
+      this.showStatus();
+      new Notice(L("Підтверджено. Зміни відправлено.", "Confirmed. The changes are sent."));
+    } catch (e) {
+      this.handle(e);
+    }
+  }
+
+  /** A path Obsidian saw change: ~2.5 s of quiet (at most 10 s after the first), then one pass over those paths. */
   changed(...paths: string[]) {
     if (!this.sync) return;
     for (const p of paths) this.pending.add(p);
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
-    // ~2.5 s of quiet: while someone types, a note is saved every second or two, and each pass sent a version that the
-    // other computer then kept in its trash; a pause in typing sends it (at most 10 s after the first change)
     if (!this.firstPending) this.firstPending = Date.now();
     const wait = Math.max(0, Math.min(2500, this.firstPending + 10_000 - Date.now()));
     this.flushTimer = window.setTimeout(() => {
       this.firstPending = 0;
-      void this.pass(this.takePending());
+      const list = [...this.pending];
+      this.pending.clear();
+      void this.pass(list);
     }, wait);
-  }
-  takePending(): string[] {
-    const out = [...this.pending];
-    this.pending.clear();
-    return out;
   }
 
   async pass(paths?: string[]) {
-    if (!this.sync) return;
-    this.setStatus(T.syncing);
+    if (!this.sync || this.stopped) return void this.showStatus();
     try {
       await this.sync.link.syncNow(paths ? { paths } : {});
       this.showStatus();
     } catch (e) {
-      this.fail(e);
+      this.handle(e);
     }
-  }
-}
-
-class CodeShowModal extends Modal {
-  constructor(app: App, private code: string) {
-    super(app);
-  }
-  override onOpen() {
-    const { contentEl } = this;
-    contentEl.createEl("h3", { text: uk ? "Код для іншого комп'ютера" : "A code for another computer" });
-    contentEl.createEl("p", { text: uk ? "Діє 10 хвилин і спрацьовує один раз. На іншому комп'ютері: відкрийте порожнє сховище, увімкніть Hromada Sync і виконайте команду «Підключити це сховище за кодом»." : "Valid for 10 minutes, works once. On the other computer: open an empty vault, enable Hromada Sync and run “Connect this vault with a code”." });
-    const area = contentEl.createEl("textarea", { text: this.code });
-    area.setAttr("readonly", "true");
-    area.style.width = "100%";
-    area.style.minHeight = "90px";
-    area.style.fontFamily = "var(--font-monospace)";
-    new Setting(contentEl).addButton((b) =>
-      b
-        .setButtonText(uk ? "Копіювати" : "Copy")
-        .setCta()
-        .onClick(async () => {
-          await navigator.clipboard.writeText(this.code);
-          new Notice(uk ? "Код скопійовано" : "Code copied");
-        }),
-    );
-  }
-  override onClose() {
-    this.contentEl.empty();
-  }
-}
-
-/** The first window: start syncing this vault here, or connect it to a computer that syncs already. */
-class WelcomeModal extends Modal {
-  constructor(app: App, private start: () => void, private connect: (code: string) => void) {
-    super(app);
-  }
-  override onOpen() {
-    const { contentEl } = this;
-    contentEl.createEl("h2", { text: uk ? "Hromada Sync" : "Hromada Sync" });
-    contentEl.createEl("p", { text: uk ? "Синхронізація цього сховища між вашими комп'ютерами: без сервера, без хмари, без акаунта." : "Sync this vault between your own computers: no server, no cloud, no account." });
-    contentEl.createEl("h4", { text: uk ? "Перший комп'ютер" : "The first computer" });
-    contentEl.createEl("p", { cls: "setting-item-description", text: uk ? "Почніть тут — і отримаєте код для інших комп'ютерів." : "Start here and get a code for your other computers." });
-    new Setting(contentEl).addButton((b) =>
-      b
-        .setButtonText(uk ? "Почати синхронізацію цього сховища" : "Start syncing this vault")
-        .setCta()
-        .onClick(() => {
-          this.close();
-          this.start();
-        }),
-    );
-    contentEl.createEl("h4", { text: uk ? "Інший комп'ютер" : "Another computer" });
-    contentEl.createEl("p", { cls: "setting-item-description", text: uk ? "Вставте код із комп'ютера, де синхронізацію вже запущено. Краще — у порожнє сховище." : "Paste the code from the computer where sync is running. An empty vault is best." });
-    const area = contentEl.createEl("textarea", { attr: { placeholder: "hromada-sync:…" } });
-    area.style.width = "100%";
-    area.style.minHeight = "70px";
-    area.style.fontFamily = "var(--font-monospace)";
-    new Setting(contentEl).addButton((b) =>
-      b.setButtonText(uk ? "Підключити за кодом" : "Connect with the code").onClick(() => {
-        if (!area.value.trim()) return void new Notice(uk ? "Спершу вставте код" : "Paste the code first");
-        this.close();
-        this.connect(area.value);
-      }),
-    );
-  }
-  override onClose() {
-    this.contentEl.empty();
-  }
-}
-
-class CodeModal extends Modal {
-  constructor(app: App, private done: (code: string) => void) {
-    super(app);
-  }
-  override onOpen() {
-    const { contentEl } = this;
-    contentEl.createEl("h3", { text: uk ? "Підключити за кодом" : "Connect with a code" });
-    contentEl.createEl("p", { text: uk ? "Вставте код з комп'ютера, де синхронізацію вже запущено. Файли цього сховища не зникнуть: однакові зіллються, різні стануть конфліктними копіями." : "Paste the code from the computer where sync is running. This vault's files are kept: equal ones merge, different ones become conflict copies." });
-    const area = contentEl.createEl("textarea");
-    area.style.width = "100%";
-    area.style.minHeight = "90px";
-    area.style.fontFamily = "var(--font-monospace)";
-    new Setting(contentEl).addButton((b) =>
-      b
-        .setButtonText(uk ? "Підключити" : "Connect")
-        .setCta()
-        .onClick(() => {
-          this.close();
-          this.done(area.value);
-        }),
-    );
-  }
-  override onClose() {
-    this.contentEl.empty();
   }
 }
 
 export { selfCheck };
 // for scripts/load-check.mjs: the core as bundled, driven without Obsidian
-export { createVaultSync, joinVaultSync } from "../core/vault.js";
-
-/** Settings -> Hromada Sync: the state in plain words, and the one or two things to do from it. */
-class HromadaSettingTab extends PluginSettingTab {
-  private timer?: number;
-  constructor(app: App, private plugin: HromadaSyncPlugin) {
-    super(app, plugin);
-  }
-
-  override display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    containerEl.createEl("h2", { text: "Hromada Sync" });
-    const state = containerEl.createDiv();
-    const paint = () => this.paintState(state);
-    paint();
-    if (this.timer) window.clearInterval(this.timer);
-    this.timer = window.setInterval(paint, 2000);
-
-    const sync = this.plugin.sync;
-    if (!sync) {
-      new Setting(containerEl)
-        .setName(uk ? "Перший комп'ютер" : "The first computer")
-        .setDesc(uk ? "Почніть тут — отримаєте код для інших комп'ютерів." : "Start here and get a code for your other computers.")
-        .addButton((b) =>
-          b
-            .setButtonText(uk ? "Почати синхронізацію" : "Start syncing")
-            .setCta()
-            .onClick(async () => {
-              await this.plugin.create();
-              this.display();
-            }),
-        );
-      let code = "";
-      new Setting(containerEl)
-        .setName(uk ? "Інший комп'ютер" : "Another computer")
-        .setDesc(uk ? "Вставте код із комп'ютера, де синхронізацію вже запущено, і натисніть «Підключити»." : "Paste the code from the computer where sync is running, then Connect.")
-        .addTextArea((t) => {
-          t.setPlaceholder("hromada-sync:…").onChange((v) => {
-            code = v;
-          });
-          t.inputEl.rows = 3;
-          t.inputEl.style.width = "100%";
-          t.inputEl.style.fontFamily = "var(--font-monospace)";
-        })
-        .addButton((b) =>
-          b.setButtonText(uk ? "Підключити" : "Connect").onClick(async () => {
-            if (!code.trim()) return void new Notice(uk ? "Спершу вставте код" : "Paste the code first");
-            b.setDisabled(true).setButtonText(uk ? "Підключення…" : "Connecting…");
-            await this.plugin.join(code);
-            this.display();
-          }),
-        );
-      return;
-    }
-
-    if (sync.role === "owner") {
-      const box = containerEl.createDiv();
-      new Setting(containerEl)
-        .setName(uk ? "Ще один комп'ютер" : "One more computer")
-        .setDesc(uk ? "Новий код діє 10 хвилин і спрацьовує один раз." : "A new code is valid for 10 minutes and works once.")
-        .addButton((b) =>
-          b.setButtonText(uk ? "Показати код" : "Show a code").onClick(() => {
-            box.empty();
-            const c = newCode(sync);
-            const area = box.createEl("textarea", { text: c });
-            area.setAttr("readonly", "true");
-            area.style.width = "100%";
-            area.style.minHeight = "70px";
-            area.style.fontFamily = "var(--font-monospace)";
-            const copy = box.createEl("button", { text: uk ? "Копіювати" : "Copy", cls: "mod-cta" });
-            copy.onclick = async () => {
-              await navigator.clipboard.writeText(c);
-              new Notice(uk ? "Код скопійовано" : "Code copied");
-            };
-          }),
-        );
-      containerEl.appendChild(box);
-    }
-    new Setting(containerEl)
-      .setName(uk ? "Сповіщати про отримані нотатки" : "Notify when notes arrive")
-      .setDesc(uk ? "Коротке повідомлення, коли щось прийшло з іншого комп'ютера." : "A short notice when something arrives from another computer.")
-      .addToggle((t) =>
-        t.setValue(this.plugin.saved?.notify !== false).onChange(async (v) => {
-          if (!this.plugin.saved) return;
-          this.plugin.saved.notify = v;
-          await this.plugin.saveData(this.plugin.saved);
-        }),
-      );
-    new Setting(containerEl)
-      .setName(uk ? "Синхронізувати зараз" : "Sync now")
-      .setDesc(uk ? "Зазвичай не потрібно: зміни йдуть самі за ~1 с." : "Rarely needed: changes go on their own within about a second.")
-      .addButton((b) => b.setButtonText(uk ? "Синхронізувати" : "Sync").onClick(() => void this.plugin.pass()));
-  }
-
-  /** The state, repainted every 2 s while the tab is open. */
-  private paintState(el: HTMLElement) {
-    el.empty();
-    const sync = this.plugin.sync;
-    const box = el.createDiv({ cls: "setting-item" });
-    const info = box.createDiv({ cls: "setting-item-info" });
-    if (!sync) {
-      info.createDiv({ cls: "setting-item-name", text: uk ? "Стан: не налаштовано" : "State: not set up" });
-      info.createDiv({ cls: "setting-item-description", text: uk ? "Це сховище ще не синхронізується." : "This vault does not sync yet." });
-      return;
-    }
-    const peers = sync.link.peers();
-    const names = new Map(sync.mesh.members().map((m) => [m.dev, m.name]));
-    const on = peers.length > 0;
-    const title = info.createDiv({ cls: "setting-item-name" });
-    title.createSpan({ text: on ? "● " : "○ ", attr: { style: `color: var(${on ? "--color-green" : "--text-muted"})` } });
-    title.createSpan({ text: on ? (uk ? `Підключено: ${peers.length}` : `Connected: ${peers.length}`) : uk ? "Немає з'єднання" : "Not connected" });
-    const desc = info.createDiv({ cls: "setting-item-description" });
-    if (on) desc.setText((uk ? "Онлайн: " : "Online: ") + peers.map((p) => names.get(p.dev) ?? p.dev.slice(0, 8)).join(", "));
-    else desc.setText(uk ? "Інший комп'ютер вимкнено або Obsidian там закрито, або мережа чи брандмауер Windows не пускає Obsidian." : "The other computer is off or Obsidian is closed there, or the network or firewall does not let Obsidian through.");
-    info.createDiv({ cls: "setting-item-description", text: (uk ? "Остання зміна: " : "Last change: ") + ago(sync.activity.lastChange) + " · " + (uk ? "остання перевірка: " : "last pass: ") + ago(sync.activity.lastPass) });
-    if (sync.activity.peers.length) {
-      const peers = el.createDiv();
-      peers.createEl("h4", { text: uk ? "Інші комп'ютери" : "Other computers" });
-      for (const p of sync.activity.peers) {
-        const row = peers.createDiv({ cls: "setting-item-description", attr: { style: "padding:2px 0" } });
-        row.setText(`${p.name}: Hromada Sync ${p.app} · ${p.files} ${uk ? "файлів" : "files"} · ${uk ? "остання зміна" : "last change"} ${ago(p.lastChange)} · ${uk ? "бачить" : "sees"} ${p.online.join(", ") || "-"}`);
-      }
-    }
-    const log = el.createDiv();
-    log.createEl("h4", { text: uk ? "Останні події" : "Recent events" });
-    const events = sync.activity.log.slice(-30).reverse();
-    if (!events.length) log.createDiv({ cls: "setting-item-description", text: uk ? "Поки нічого не відбувалося." : "Nothing has happened yet." });
-    const label = (k: string) => ({ sent: uk ? "↑ надіслано" : "↑ sent", received: uk ? "↓ отримано" : "↓ received", removed: uk ? "✕ видалено" : "✕ removed", peer_on: uk ? "● підключився" : "● connected", peer_off: uk ? "○ відключився" : "○ disconnected", error: uk ? "! помилка" : "! error" })[k] ?? k;
-    for (const e of events) {
-      const row = log.createDiv({ attr: { style: "display:flex;gap:10px;padding:3px 0;border-bottom:1px solid var(--background-modifier-border);font-size:var(--font-ui-small)" } });
-      row.createSpan({ text: new Date(e.at).toLocaleTimeString(), attr: { style: "color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap" } });
-      row.createSpan({ text: label(e.kind), attr: { style: "white-space:nowrap" } });
-      row.createSpan({ text: e.paths ? listNames(e.paths) : (e.peer ?? e.message ?? "") });
-    }
-    info.createDiv({ cls: "setting-item-description", text: sync.role === "owner" ? (uk ? "Цей комп'ютер почав синхронізацію." : "This computer started the sync.") : uk ? "Це сховище підключено за кодом." : "This vault was connected with a code." });
-  }
-
-  override hide(): void {
-    if (this.timer) window.clearInterval(this.timer);
-    this.timer = undefined;
-  }
-}
+export { createVaultSync, joinVaultSync, newCode, unlinkVaultSync } from "../core/vault.js";

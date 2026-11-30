@@ -1,34 +1,51 @@
 # Hromada Sync for Obsidian
 
-Peer-to-peer sync for Obsidian vaults on your own computers: no server, no cloud, no account. Built on
-[hromada](https://github.com/Olexan-art/hromada) (an encrypted mesh) and
-[@hromada/sync](https://github.com/Olexan-art/sync) (folder sync that never loses an accepted version). This is a
-community plugin; it is not made or endorsed by the Obsidian team.
+**Your vault, the same on all your computers - with no server, no cloud and no account.** Two computers find each other
+on your network, the notes travel end-to-end encrypted, and a note edited on both at once keeps both versions.
 
-**Status: early test builds (0.0.x), desktop only.** One computer starts syncing a vault and shows a one-use code; another
-computer connects with it; notes then follow between them on the local network while Obsidian is open. Obsidian's own
-settings (`.obsidian/`) stay on each computer for now.
+Built on [hromada](https://github.com/Olexan-art/hromada) (an encrypted mesh of your devices) and
+[@hromada/sync](https://github.com/Olexan-art/sync) (folder sync that never loses an accepted version). A community
+plugin; not made or endorsed by the Obsidian team.
 
-Two pieces will share one core:
+**Status: beta, desktop (Windows, macOS, Linux).** It syncs a whole vault between your computers while Obsidian is open,
+on a local network, or anywhere through a relay you run. Phones, a background app that syncs with Obsidian closed, and
+syncing Obsidian's own settings are next.
 
-- the **Obsidian plugin** (this repository's first deliverable), and
-- a **background app** with a tray icon (and the same app as a CLI), so a vault keeps syncing while Obsidian is closed.
+## Install
 
-Only one process ever runs a folder; the other becomes a remote control. How they talk and hand a folder over:
-[docs/IPC.md](docs/IPC.md).
-
-## Install (test builds, Windows)
-
-Obsidian installed and opened at least once, then press Win+R, paste this line and press Enter:
+Windows: with Obsidian installed and opened once, press **Win+R**, paste this line, press **Enter**:
 
 ```
 powershell -ExecutionPolicy Bypass -NoExit -Command "irm https://github.com/Olexan-art/hromada-obsidian/releases/latest/download/install.ps1 -OutFile $env:TEMP\h.ps1; & $env:TEMP\h.ps1"
 ```
 
 It asks which vault (or makes a new test vault), puts the plugin in, and - if you agree - installs
-[BRAT](https://github.com/TfTHacker/obsidian42-brat) set to follow this repository: from then on each new release
-arrives by itself when Obsidian starts. Without BRAT, run the same line again to update. Each release lists the files'
-SHA-256 sums and carries a GitHub build attestation.
+[BRAT](https://github.com/TfTHacker/obsidian42-brat) set to follow this repository, so every new version arrives by
+itself when Obsidian starts. macOS and Linux: install BRAT from Obsidian's community plugins and add
+`Olexan-art/hromada-obsidian` in it.
+
+## Use it
+
+1. **First computer**: Obsidian asks "Trust the author and enable plugins?" - yes. The Hromada Sync window opens:
+   **Start syncing**. You get a code, valid for 10 minutes and good once.
+2. **Second computer**: the same window, **Another computer syncs already** - paste the code. You see who invites and
+   which vault, and choose **Accept**. Nothing is written before that.
+3. That is all. Edits travel within a few seconds. The status bar says **Hromada ● 1 · updated 12 s ago**; a click
+   opens a menu with **Sync now**, **Connect one more computer**, **Conflicts and the trash** and **Settings**.
+
+When something needs you, it asks - with the safe choice first:
+
+- **Many notes vanished at once** (a mistake, a disk that failed, ransomware): sync pauses before it spreads, until you
+  confirm or keep it paused.
+- **The vault's folder changed** (a disk unplugged, the folder moved or restored): sync waits instead of taking the
+  empty folder as "everything deleted".
+- **A note was edited on two computers at once**: both versions are kept; **Conflicts and the trash** shows them side by
+  side, with **Keep mine**, **Keep the other** or **Both**.
+- **A note was replaced or deleted from another computer**: its previous version is in the sync trash for 30 days, one
+  click to restore. While someone types on another computer, only the version from before their burst of saves is kept.
+
+Settings → Hromada Sync shows which computers are online, with their versions, the recent events, your relay, the rules
+of what is not synced (`.hromada-ignore`), a bug report without secrets, and **Unlink** (the notes stay).
 
 ## Network use
 
@@ -44,8 +61,8 @@ SHA-256 sums and carries a GitHub build attestation.
 
 - `.obsidian/plugins/hromada-sync/data/state/`: the sync state (record log, index, this computer's keys). It is never
   synced and never written from another computer.
-- `.hromada-ignore`: what is not synced (created on first start; edit it like a `.gitignore`).
-- `.hromada-trash/`: deleted and replaced notes, kept for 30 days.
+- `.hromada-ignore`: what is not synced (created on first start; edit it in the settings or like a `.gitignore`).
+- `.hromada-trash/`: previous versions of notes replaced or deleted from another computer, for 30 days.
 - Conflict copies next to a note (`name.sync-conflict-<time>-<id>.md`) when two computers edited it at once.
 
 ## Build
@@ -56,4 +73,4 @@ node esbuild.config.mjs --minify   # main.js
 npm run load-check                 # loads main.js the way Obsidian does and syncs two vaults
 ```
 
-Apache-2.0.
+How the plugin and the coming background app will share a vault: [docs/IPC.md](docs/IPC.md). Apache-2.0.
