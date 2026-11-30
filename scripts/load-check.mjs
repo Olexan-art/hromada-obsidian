@@ -58,10 +58,10 @@ await writeFile(join(va, "Welcome.md"), "# from the desktop\n");
 let a;
 let b;
 try {
-  const created = await mod.createVaultSync(va, "Test vault", { name: "desktop", every: 2000 });
+  const created = await mod.createVaultSync(va, "Test vault", { name: "desktop", every: 2000, app: "check-a" });
   a = created.sync;
   if (!created.code.startsWith("hromada-sync:")) fail("the code has the wrong form");
-  b = await mod.joinVaultSync(vb, created.code, { name: "laptop", every: 2000, timeoutMs: 30_000 });
+  b = await mod.joinVaultSync(vb, created.code, { name: "laptop", every: 2000, timeoutMs: 30_000, app: "check-b" });
   await until("Welcome.md reaches the laptop", async () => (await text(join(vb, "Welcome.md"))) === "# from the desktop\n");
   await writeFile(join(vb, "From laptop.md"), "written on the laptop\n");
   await b.link.syncNow({ paths: ["From laptop.md"] });
@@ -71,6 +71,10 @@ try {
   if (existsSync(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && existsSync(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")) && (await text(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "key"))) === (await text(join(vb, ".obsidian", "plugins", "hromada-sync", "data", "state", "key")))) fail("the two computers share a replica key");
   await until("the activity logs show it", () => a.activity.log.some((e) => e.kind === "received" && e.paths?.includes("From laptop.md")) && b.activity.log.some((e) => e.kind === "received" && e.paths?.includes("Welcome.md")) && b.activity.log.some((e) => e.kind === "sent" && e.paths?.includes("From laptop.md")) && b.activity.log.some((e) => e.kind === "peer_on"), 15_000);
   if (!a.activity.lastChange || !b.activity.lastChange) fail("no time of the last change");
+  await until("each computer sees the other's status", () => a.activity.peers.some((p) => p.app === "check-b" && p.name === "laptop") && b.activity.peers.some((p) => p.app === "check-a"), 30_000);
+  const pj = JSON.parse(await readFile(join(va, ".obsidian", "plugins", "hromada-sync", "data", "state", "peers.json"), "utf8"));
+  if (!pj.peers.some((p) => p.name === "laptop" && p.app === "check-b" && p.files > 0)) fail("peers.json does not hold the laptop's status");
+  console.log("status: the desktop sees " + a.activity.peers.map((p) => p.name + " " + p.app + ", " + p.files + " files").join("; "));
   console.log("activity: " + b.activity.log.map((e) => e.kind + (e.paths ? ":" + e.paths.join("|") : e.peer ? ":" + e.peer : "")).join(", "));
   console.log("two vaults: the code connected them, notes went both ways, .obsidian/ stayed on each computer");
 } finally {

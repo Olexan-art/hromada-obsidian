@@ -138,7 +138,7 @@ export default class HromadaSyncPlugin extends Plugin {
     if (!saved?.folderId || !vault) return;
     try {
       this.saved = saved;
-      this.attach(await openVaultSync(vault, saved, { onError: this.onError }));
+      this.attach(await openVaultSync(vault, saved, { onError: this.onError, app: this.manifest.version }));
     } catch (e) {
       this.fail(e);
     }
@@ -157,7 +157,7 @@ export default class HromadaSyncPlugin extends Plugin {
     try {
       this.setStatus(T.syncing);
       const label = this.app.vault.getName();
-      const { sync, code } = await createVaultSync(vault, label, { onError: this.onError });
+      const { sync, code } = await createVaultSync(vault, label, { onError: this.onError, app: this.manifest.version });
       this.saved = { folderId: sync.folderId, role: "owner", label };
       await this.saveData(this.saved);
       this.attach(sync);
@@ -181,7 +181,7 @@ export default class HromadaSyncPlugin extends Plugin {
     if (!vault || this.sync) return void new Notice(this.sync ? (uk ? "Це сховище вже синхронізується" : "This vault syncs already") : "Desktop only");
     try {
       this.setStatus(uk ? "Hromada: підключення…" : "Hromada: connecting…");
-      const sync = await joinVaultSync(vault, code, { onError: this.onError });
+      const sync = await joinVaultSync(vault, code, { onError: this.onError, app: this.manifest.version });
       this.saved = { folderId: sync.folderId, role: "member" };
       await this.saveData(this.saved);
       this.attach(sync);
@@ -428,6 +428,14 @@ class HromadaSettingTab extends PluginSettingTab {
     if (on) desc.setText((uk ? "Онлайн: " : "Online: ") + peers.map((p) => names.get(p.dev) ?? p.dev.slice(0, 8)).join(", "));
     else desc.setText(uk ? "Інший комп'ютер вимкнено або Obsidian там закрито, або мережа чи брандмауер Windows не пускає Obsidian." : "The other computer is off or Obsidian is closed there, or the network or firewall does not let Obsidian through.");
     info.createDiv({ cls: "setting-item-description", text: (uk ? "Остання зміна: " : "Last change: ") + ago(sync.activity.lastChange) + " · " + (uk ? "остання перевірка: " : "last pass: ") + ago(sync.activity.lastPass) });
+    if (sync.activity.peers.length) {
+      const peers = el.createDiv();
+      peers.createEl("h4", { text: uk ? "Інші комп'ютери" : "Other computers" });
+      for (const p of sync.activity.peers) {
+        const row = peers.createDiv({ cls: "setting-item-description", attr: { style: "padding:2px 0" } });
+        row.setText(`${p.name}: Hromada Sync ${p.app} · ${p.files} ${uk ? "файлів" : "files"} · ${uk ? "остання зміна" : "last change"} ${ago(p.lastChange)} · ${uk ? "бачить" : "sees"} ${p.online.join(", ") || "-"}`);
+      }
+    }
     const log = el.createDiv();
     log.createEl("h4", { text: uk ? "Останні події" : "Recent events" });
     const events = sync.activity.log.slice(-30).reverse();

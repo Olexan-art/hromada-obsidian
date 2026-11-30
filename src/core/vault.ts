@@ -45,6 +45,8 @@ export interface Event {
 /** What happened lately: the last 100 events, the time of the last change either way, and a listener. */
 export class Activity {
   readonly log: Event[] = [];
+  /** The other computers' last answers to a status request. */
+  peers: (PeerStatus & { dev: string })[] = [];
   lastChange = 0;
   lastPass = 0;
   private fns = new Set<(e: Event) => void>();
@@ -103,6 +105,8 @@ export interface VaultOptions {
   name?: string;
   /** A full pass this often (ms) as well as the changes Obsidian reports (default 60 s). */
   every?: number;
+  /** This app's version, told to the user's other computers (the status they can see). */
+  app?: string;
   onError?: (e: unknown) => void;
 }
 
@@ -153,8 +157,56 @@ function offerToMembers(mesh: Mesh, link: SyncLink, label: string, onError?: (e:
   };
 }
 
-function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "member", stop?: () => void): VaultSync {
+/** What a computer tells the user's other computers about itself (only devices of this user's own mesh ask). */
+export interface PeerStatus {
+  name: string;
+  app: string;
+  role: "owner" | "member";
+  files: number;
+  online: string[];
+  lastPass: number;
+  lastChange: number;
+  at: number;
+}
+
+const STATUS = "pvm-hsync-status";
+
+/** Answers the other computers' status requests, asks theirs every 20 s, and keeps the last answers in
+ * <stateDir>/peers.json (never synced): so each computer - and whoever helps the user - sees the others' version and
+ * state without anyone at the other computer. */
+function peerStatus(mesh: Mesh, link: SyncLink, activity: Activity, role: "owner" | "member", app: string, stateDir: string): () => void {
+  const names = () => new Map(mesh.members().map((m) => [m.dev, m.name]));
+  const mine = (): PeerStatus => {
+    const n = names();
+    return { name: mesh.name, app, role, files: link.folder.replica.view().size, online: link.peers().map((p) => n.get(p.dev) ?? p.dev.slice(0, 8)), lastPass: activity.lastPass, lastChange: activity.lastChange, at: Date.now() };
+  };
+  try {
+    mesh.serve(STATUS, () => true, () => mine());
+  } catch {
+    // served already by another link of this mesh
+  }
+  const look = async () => {
+    const out: (PeerStatus & { dev: string })[] = [];
+    for (const p of link.peers()) {
+      try {
+        const st = (await mesh.call(p.dev, STATUS, {}, { timeoutMs: 5000 })) as PeerStatus;
+        if (st && typeof st.app === "string") out.push({ ...st, dev: p.dev });
+      } catch {
+        // an older version, or gone for a moment
+      }
+    }
+    activity.peers = out;
+    await writeFile(join(stateDir, "peers.json"), JSON.stringify({ at: Date.now(), me: mine(), peers: out }, null, 2)).catch(() => undefined);
+  };
+  const timer = setInterval(() => void look(), 20_000);
+  timer.unref?.();
+  void look();
+  return () => clearInterval(timer);
+}
+
+function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "member", stop: (() => void) | undefined, o: { app: string; stateDir: string }): VaultSync {
   const watched = watchActivity(link, mesh);
+  const stopStatus = peerStatus(mesh, link, watched.activity, role, o.app, o.stateDir);
   return {
     mesh,
     link,
@@ -163,6 +215,7 @@ function wrap(mesh: Mesh, link: SyncLink, folderId: string, role: "owner" | "mem
     activity: watched.activity,
     async close() {
       stop?.();
+      stopStatus();
       watched.stop();
       await link.close();
       await mesh.stop();
@@ -178,7 +231,7 @@ export async function createVaultSync(vault: string, label: string, o: VaultOpti
     const link = await syncFolder(mesh, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, label, ...(o.onError ? { onError: o.onError } : {}) });
     const stop = offerToMembers(mesh, link, label, o.onError);
     await link.syncNow();
-    return { sync: wrap(mesh, link, link.folderHex, "owner", stop), code: encodeCode(mesh.createInvite({ ttl: "10m" }), link.folderHex) };
+    return { sync: wrap(mesh, link, link.folderHex, "owner", stop, { app: o.app ?? "?", stateDir: stateOf(vault) }), code: encodeCode(mesh.createInvite({ ttl: "10m" }), link.folderHex) };
   } catch (e) {
     await mesh.stop();
     throw e;
@@ -209,7 +262,7 @@ export async function joinVaultSync(vault: string, code: string, o: VaultOptions
         accept(mesh, offer, { path: vault, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) }).then(resolve, reject);
       });
     });
-    return wrap(mesh, link, folderId, "member");
+    return wrap(mesh, link, folderId, "member", undefined, { app: o.app ?? "?", stateDir: stateOf(vault) });
   } catch (e) {
     await mesh.stop();
     throw e;
@@ -222,7 +275,7 @@ export async function openVaultSync(vault: string, saved: { folderId: string; ro
   try {
     const link = await syncFolder(mesh, { path: vault, id: saved.folderId, stateDir: stateOf(vault), every: o.every ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
     const stop = saved.role === "owner" ? offerToMembers(mesh, link, saved.label ?? "vault", o.onError) : undefined;
-    return wrap(mesh, link, saved.folderId, saved.role, stop);
+    return wrap(mesh, link, saved.folderId, saved.role, stop, { app: o.app ?? "?", stateDir: stateOf(vault) });
   } catch (e) {
     await mesh.stop();
     throw e;
