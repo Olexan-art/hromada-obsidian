@@ -30,7 +30,7 @@ const fail = (msg) => {
   process.exit(1);
 };
 const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {} } : nodeRequire(id));
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {}, getLanguage: () => "en" } : nodeRequire(id));
 
 // in Obsidian the global timers are the browser's; the bundle must bring Node's own (the libraries call .unref())
 if (!readFileSync(file, "utf8").slice(0, 400).includes('require("node:timers")')) fail("main.js does not bring Node's timers (see esbuild.config.mjs)");

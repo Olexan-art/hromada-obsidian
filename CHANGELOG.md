@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (0.1.1)
+
+- The language comes from Obsidian's own `getLanguage()`, not from `localStorage`.
+- The README says what the plugin uses on the computer and why: the file system directly (inside the vault only), the
+  list of the vault's files, the clipboard (write only, the Copy button), the local network.
+
 ## 0.1.0 - 2026-11-30
 
 The first public version: one vault, synced whole between your own computers, while Obsidian is open.

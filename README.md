@@ -65,6 +65,16 @@ of what is not synced (`.hromada-ignore`), a bug report without secrets, and **U
 - `.hromada-trash/`: previous versions of notes replaced or deleted from another computer, for 30 days.
 - Conflict copies next to a note (`name.sync-conflict-<time>-<id>.md`) when two computers edited it at once.
 
+## What it uses on your computer, and why
+
+- **The file system directly (Node.js `fs`), inside this vault only.** The sync engine keeps its own state (the
+  record log, the index, a journal so a write cut off by a crash is finished or undone, never half-done) and writes a
+  received note atomically (a temporary file, then a rename), which Obsidian's vault API does not offer. It touches
+  the vault's folder and nothing outside it; notes you edit go through Obsidian's API as usual.
+- **The list of all files in the vault**, to sync them and to find conflict copies.
+- **The clipboard, write only**: the **Copy** button next to an invitation code. Nothing is read from it.
+- **A TCP port and UDP broadcasts on your local network**, and a relay only if you set one (see Network use).
+
 ## Build
 
 ```sh

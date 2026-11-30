@@ -1,7 +1,9 @@
+import { getLanguage } from "obsidian";
+
 // Ukrainian when Obsidian runs in Ukrainian, English otherwise: every text of the plugin is written here twice.
 export const uk = (() => {
   try {
-    return (window.localStorage.getItem("language") ?? "").startsWith("uk");
+    return getLanguage().startsWith("uk");
   } catch {
     return false;
   }
