@@ -22,6 +22,8 @@ export const IGNORE_PRESET = `# Hromada Sync: not synced between computers.
 # Obsidian's own settings stay on each computer for now (each one writes its own, and they would meet as conflicts);
 # syncing settings, themes and plugins is a later, opt-in step.
 .obsidian/
+# Obsidian's own trash in the vault (when the system trash is off or not there): each computer keeps its own
+.trash/
 `;
 
 export interface VaultSync {
@@ -357,4 +359,30 @@ export async function readSaved(file: string): Promise<{ folderId: string; role:
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Which computer a conflict copy's text came from: `true` when it is this computer's version (another computer's
+ * version holds the note's name), `false` when it is another's (this computer's version holds the name), `undefined` when
+ * that cannot be told (the note edited since, or the signs disagree). The copy holds whichever version lost - that can be
+ * this computer's own edit, so "mine" and "the other" are never simply "the note" and "the copy".
+ */
+export function copyWrittenHere(sync: VaultSync, copyPath: string, notePath: string): boolean | undefined {
+  const replica = (sync.link.folder as unknown as { replica: ReplicaView }).replica;
+  const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
+  const me = hex(replica.key.replicaId);
+  const heads = replica.state().heads;
+  const by = (path: string) => {
+    const hs = heads.get(path) ?? [];
+    return hs.length === 1 ? hex(hs[0]!.origin.replicaId) : undefined;
+  };
+  const note = by(notePath);
+  const copy = by(copyPath);
+  if (!note || !copy) return undefined;
+  if (note === me) return copy === me ? undefined : false;
+  return copy === me ? true : undefined;
+}
+interface ReplicaView {
+  key: { replicaId: Uint8Array };
+  state(): { heads: Map<string, { origin: { replicaId: Uint8Array } }[]> };
 }

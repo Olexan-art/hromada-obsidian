@@ -4,6 +4,8 @@
 import { builtinModules } from "node:module";
 import { build } from "esbuild";
 
+export const TIMERS = 'const { setTimeout, setInterval, setImmediate, clearTimeout, clearInterval, clearImmediate } = require("node:timers");';
+
 const result = await build({
   entryPoints: ["src/plugin/main.ts"],
   outfile: "main.js",
@@ -15,6 +17,9 @@ const result = await build({
   minify: process.argv.includes("--minify"),
   sourcemap: process.argv.includes("--minify") ? false : "inline",
   legalComments: "eof",
+  // Obsidian runs plugins in a browser window: there the global timers are the browser's (a number, no .unref()),
+  // while the libraries are written for Node and call .unref() on them. Node's own timers, for the bundle only.
+  banner: { js: `"use strict";${TIMERS}` },
   logLevel: "warning",
   metafile: true,
 });

@@ -4,7 +4,7 @@
 import { hostname } from "node:os";
 import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
-import { clearOwnLocks, createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+import { clearOwnLocks, copyWrittenHere, createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
 
 /** The previous instance's close, kept on the window across a plugin reload (an update by BRAT, off and on again): the
  * new instance waits for it before it opens the same folder. */
@@ -23,6 +23,8 @@ export interface Saved {
   relay?: { host: string; port: number; token?: string };
   /** This computer's name as the user's other computers see it; set before starting or connecting (the mesh keeps it). */
   deviceName?: string;
+  /** Sync trash items already restored here (their trash paths): shown as restored, not offered again. */
+  restored?: string[];
 }
 
 export default class HromadaSyncPlugin extends Plugin {
@@ -49,8 +51,24 @@ export default class HromadaSyncPlugin extends Plugin {
     return this.app.vault.getFiles().filter((f) => originalOf(f.path)).length;
   }
 
+  copyWrittenHere(copy: string, note: string): boolean | undefined {
+    return this.sync ? copyWrittenHere(this.sync, copy, note) : undefined;
+  }
+
   trashed() {
     return this.sync ? [...this.sync.link.folder.trashed()] : [];
+  }
+
+  /** Whether a sync trash item was restored here already. */
+  wasRestored(trash: string): boolean {
+    return this.saved.restored?.includes(trash) ?? false;
+  }
+
+  /** Remembers a restored item; items gone from the sync trash (after 30 days) are forgotten. */
+  async markRestored(trash: string) {
+    const still = new Set(this.trashed().map((t) => t.trash));
+    this.saved.restored = [...(this.saved.restored ?? []).filter((x) => still.has(x)), trash];
+    await this.save();
   }
 
   showStatus() {

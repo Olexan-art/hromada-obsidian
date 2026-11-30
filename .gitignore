@@ -4,3 +4,6 @@ dist/
 *.tgz
 .DS_Store
 data.json
+field/run/
+field/out/
+field/run.log

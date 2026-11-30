@@ -25,16 +25,19 @@ class FileSystemAdapter {}
 class App {}
 class Menu {}
 class PluginSettingTab {}
-const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {} } : nodeRequire(id));
-
-const module = { exports: {} };
-new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
-const mod = module.exports;
 const fail = (msg) => {
   console.error(`load-check: ${msg}`);
   process.exit(1);
 };
+const nodeRequire = createRequire(file);
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {} } : nodeRequire(id));
+
+// in Obsidian the global timers are the browser's; the bundle must bring Node's own (the libraries call .unref())
+if (!readFileSync(file, "utf8").slice(0, 400).includes('require("node:timers")')) fail("main.js does not bring Node's timers (see esbuild.config.mjs)");
+
+const module = { exports: {} };
+new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
+const mod = module.exports;
 if (typeof mod.default !== "function") fail("main.js has no default export (the plugin class)");
 
 const r = await mod.selfCheck();

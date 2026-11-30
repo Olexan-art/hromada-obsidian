@@ -19,6 +19,19 @@ The first public version: one vault, synced whole between your own computers, wh
 - Turning the plugin off and on, or an update, never trips over the previous instance's lock.
 - Obsidian 1.10 or later on Windows, macOS and Linux (Node.js 22.15+ inside Obsidian).
 
+Found by the field tests (two real Obsidian windows in containers, `field/`), fixed before 0.1.0:
+
+- With a relay set, sync did not start inside Obsidian (a timer call the libraries make that a browser window lacks);
+  the bundle now brings Node's own timers.
+- "Keep mine" and "Keep the other" followed the note and the copy, not the computers: the copy holds whichever version
+  lost, which can be your own. They now follow whose version is whose, said under each copy; when that cannot be told,
+  the buttons say "Keep the note" and "Keep the copy".
+- "Keep the other" could leave files behind when the system trash quietly keeps them (some disks, some Linux desktops);
+  such files go to the vault's own `.trash/`, which new vaults do not sync.
+- The "Sync paused" window had the risky choice focused (Enter confirmed a mass deletion); the safe one is now first and
+  focused.
+- A note restored from the sync trash is shown as restored there, not offered again.
+
 ## 0.0.1 - 0.0.7 (test builds, 2026-11-30)
 
 Test builds on the way to 0.1.0, tried on two computers syncing a real vault.

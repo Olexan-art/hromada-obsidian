@@ -227,25 +227,25 @@ export class StopModal extends Modal {
     const c = this.contentEl;
     c.createEl("p", { text: this.text });
     if (this.detail) c.createEl("p", { cls: "setting-item-description", text: this.detail });
+    // the safe choice first, highlighted and focused: Enter or a hurried click never confirms a mass deletion
+    let safe: HTMLElement | undefined;
     new Setting(c)
-      .addButton((b) =>
-        b
-          .setButtonText(this.risky)
-          .setWarning()
-          .onClick(() => {
-            this.close();
-            this.onRisky();
-          }),
-      )
-      .addButton((b) =>
-        b
-          .setButtonText(this.safe)
+      .addButton((b) => {
+        safe = b.buttonEl;
+        b.setButtonText(this.safe)
           .setCta()
           .onClick(() => {
             this.close();
             this.onSafe?.();
-          }),
+          });
+      })
+      .addButton((b) =>
+        b.setButtonText(this.risky).onClick(() => {
+          this.close();
+          this.onRisky();
+        }),
       );
+    window.setTimeout(() => safe?.focus(), 0);
   }
   override onClose() {
     this.contentEl.empty();
@@ -256,9 +256,23 @@ export interface ConflictHost {
   app: App;
   vaultPath?: string;
   trashed(): { trash: string; path: string; time: number }[];
+  /** Whether this computer wrote a conflict copy's text (undefined: not known). */
+  copyWrittenHere(copy: string, note: string): boolean | undefined;
+  wasRestored(trash: string): boolean;
+  markRestored(trash: string): Promise<void>;
 }
 
 /** Conflict copies next to their notes, and the trash of replaced and deleted notes. */
+/**
+ * Moves a file to the trash the user chose in Obsidian. The system trash can report success and keep the file (no trash
+ * on that disk: a network drive, some Linux desktops, a container): then it goes to the vault's own .trash/ folder.
+ */
+async function toTrash(app: App, file: TFile) {
+  await app.fileManager.trashFile(file);
+  const still = app.vault.getAbstractFileByPath(file.path);
+  if (still === file) await app.vault.trash(file, false);
+}
+
 export class ConflictsModal extends Modal {
   constructor(app: App, private host: ConflictHost) {
     super(app);
@@ -284,25 +298,38 @@ export class ConflictsModal extends Modal {
             this.close();
           }),
         );
-        s.addButton((b) =>
-          b.setButtonText(L("Залишити мою", "Keep mine")).onClick(async () => {
-            await this.app.fileManager.trashFile(copy);
-            new Notice(L("Залишено вашу версію; інша — у кошику", "Kept yours; the other is in the trash"));
-            this.render();
-          }),
-        );
-        s.addButton((b) =>
-          b.setButtonText(L("Залишити іншу", "Keep the other")).onClick(async () => {
-            // yours is kept first (a copy, then moved to Obsidian's trash), then the other version is written into the
-            // note, and only once that is written the conflict copy goes: no moment holds neither version
-            const yours = await this.app.vault.copy(orig, freePath(this.app, withSuffix(orig.path, L("ваша версія", "your version"))));
-            await this.app.vault.modifyBinary(orig, await this.app.vault.readBinary(copy));
-            await this.app.fileManager.trashFile(copy);
-            await this.app.fileManager.trashFile(yours);
-            new Notice(L("Залишено іншу версію; ваша — у кошику Obsidian", "Kept the other; yours is in Obsidian's trash"));
-            this.render();
-          }),
-        );
+        // the copy holds the version that lost the name - it can be this computer's own edit or the other's
+        const here = this.host.copyWrittenHere(copy.path, orig.path);
+        const keepNote = async (said: string) => {
+          await toTrash(this.app, copy);
+          new Notice(said);
+          this.render();
+        };
+        // the note's text is kept first (a copy, then moved to the trash), then the copy's text is written into the note,
+        // and only once that is written the conflict copy goes: no moment holds neither version
+        const keepCopy = async (said: string) => {
+          const before = await this.app.vault.copy(orig, freePath(this.app, withSuffix(orig.path, L("замінена версія", "replaced version"))));
+          await this.app.vault.modifyBinary(orig, await this.app.vault.readBinary(copy));
+          await toTrash(this.app, copy);
+          await toTrash(this.app, before);
+          new Notice(said);
+          this.render();
+        };
+        if (here !== undefined)
+          s.setDesc(
+            here
+              ? L(`Ця копія — ваша версія (з цього комп'ютера); у нотатці «${orig.basename}» — версія з іншого.`, `This copy is your version (from this computer); the note “${orig.basename}” holds the other computer's.`)
+              : L(`Ця копія — версія з іншого комп'ютера; у нотатці «${orig.basename}» — ваша.`, `This copy is the other computer's version; the note “${orig.basename}” holds yours.`),
+          );
+        const mine = L("Залишено вашу версію; інша — у кошику", "Kept yours; the other is in the trash");
+        const theirs = L("Залишено іншу версію; ваша — у кошику", "Kept the other; yours is in the trash");
+        if (here === undefined) {
+          s.addButton((b) => b.setButtonText(L("Залишити нотатку", "Keep the note")).onClick(() => keepNote(L("Залишено нотатку; копія — у кошику", "Kept the note; the copy is in the trash"))));
+          s.addButton((b) => b.setButtonText(L("Залишити копію", "Keep the copy")).onClick(() => keepCopy(L("Залишено копію; попередня нотатка — у кошику", "Kept the copy; the note before is in the trash"))));
+        } else {
+          s.addButton((b) => b.setButtonText(L("Залишити мою", "Keep mine")).onClick(() => (here ? keepCopy(mine) : keepNote(mine))));
+          s.addButton((b) => b.setButtonText(L("Залишити іншу", "Keep the other")).onClick(() => (here ? keepNote(theirs) : keepCopy(theirs))));
+        }
       }
       s.addButton((b) =>
         b.setButtonText(L("Обидві", "Both")).onClick(async () => {
@@ -316,13 +343,16 @@ export class ConflictsModal extends Modal {
       );
     }
     const trash = this.host.trashed().slice().sort((a, b) => b.time - a.time).slice(0, 50);
-    new Setting(c).setHeading().setName(L(`Кошик синхронізації (${trash.length})`, `Sync trash (${trash.length})`));
+    const waiting = trash.filter((t) => !this.host.wasRestored(t.trash)).length;
+    new Setting(c).setHeading().setName(L(`Кошик синхронізації (${waiting})`, `Sync trash (${waiting})`));
     c.createEl("p", { cls: "setting-item-description", text: L("Нотатки, які змінили або видалили з іншого комп'ютера: попередні версії лежать тут 30 днів.", "Notes changed or deleted from another computer: their previous versions stay here for 30 days.") });
     for (const t of trash) {
-      new Setting(c)
-        .setName(t.path.replace(/\.md$/, ""))
-        .setDesc(ago(t.time))
-        .addButton((b) =>
+      const row = new Setting(c).setName(t.path.replace(/\.md$/, "")).setDesc(ago(t.time));
+      if (this.host.wasRestored(t.trash)) {
+        row.setDesc(`${ago(t.time)} · ${L("відновлено", "restored")}`).addButton((b) => b.setButtonText(L("✓ Відновлено", "✓ Restored")).setDisabled(true));
+        continue;
+      }
+      row.addButton((b) =>
           b.setButtonText(L("Відновити", "Restore")).onClick(async () => {
             const vault = this.host.vaultPath;
             if (!vault) return;
@@ -335,7 +365,9 @@ export class ConflictsModal extends Modal {
             const dir = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
             if (dir && !this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir);
             await this.app.vault.createBinary(target, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer);
+            await this.host.markRestored(t.trash);
             new Notice(L(`Відновлено: ${target}`, `Restored: ${target}`));
+            this.render();
           }),
         );
     }
