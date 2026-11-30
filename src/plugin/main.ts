@@ -50,6 +50,7 @@ export default class HromadaSyncPlugin extends Plugin {
   status?: HTMLElement;
   pending = new Set<string>();
   flushTimer?: number;
+  firstPending = 0;
 
   get vaultPath(): string | undefined {
     const a = this.app.vault.adapter;
@@ -196,7 +197,14 @@ export default class HromadaSyncPlugin extends Plugin {
     if (!this.sync) return;
     for (const p of paths) this.pending.add(p);
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
-    this.flushTimer = window.setTimeout(() => void this.pass(this.takePending()), 1000);
+    // ~2.5 s of quiet: while someone types, a note is saved every second or two, and each pass sent a version that the
+    // other computer then kept in its trash; a pause in typing sends it (at most 10 s after the first change)
+    if (!this.firstPending) this.firstPending = Date.now();
+    const wait = Math.max(0, Math.min(2500, this.firstPending + 10_000 - Date.now()));
+    this.flushTimer = window.setTimeout(() => {
+      this.firstPending = 0;
+      void this.pass(this.takePending());
+    }, wait);
   }
   takePending(): string[] {
     const out = [...this.pending];

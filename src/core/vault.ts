@@ -171,6 +171,19 @@ export interface PeerStatus {
 
 const STATUS = "pvm-hsync-status";
 
+/** Another computer's answer, kept only as the fields and sizes this side expects (it is written to a file and shown). */
+function cleanStatus(x: unknown): PeerStatus | undefined {
+  if (typeof x !== "object" || x === null) return undefined;
+  const o = x as Record<string, unknown>;
+  const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  const name = str(o.name, 80);
+  const app = str(o.app, 40);
+  if (name === undefined || app === undefined) return undefined;
+  const online = Array.isArray(o.online) ? o.online.filter((v): v is string => typeof v === "string").slice(0, 50).map((v) => v.slice(0, 80)) : [];
+  return { name, app, role: o.role === "owner" ? "owner" : "member", files: num(o.files), online, lastPass: num(o.lastPass), lastChange: num(o.lastChange), at: num(o.at) };
+}
+
 /** Answers the other computers' status requests, asks theirs every 20 s, and keeps the last answers in
  * <stateDir>/peers.json (never synced): so each computer - and whoever helps the user - sees the others' version and
  * state without anyone at the other computer. */
@@ -181,21 +194,31 @@ function peerStatus(mesh: Mesh, link: SyncLink, activity: Activity, role: "owner
     return { name: mesh.name, app, role, files: link.folder.replica.view().size, online: link.peers().map((p) => n.get(p.dev) ?? p.dev.slice(0, 8)), lastPass: activity.lastPass, lastChange: activity.lastChange, at: Date.now() };
   };
   try {
-    mesh.serve(STATUS, () => true, () => mine());
+    // only a computer whose replica of this folder may read it gets an answer: a mesh may later hold guests, or a
+    // device whose access was taken back
+    mesh.serve(STATUS, () => true, (m) => {
+      if (!link.allowed(m.dev)) throw new SyncError("not_allowed", "no replica of this folder there may read it");
+      return mine();
+    });
   } catch {
     // served already by another link of this mesh
   }
+  let written = "";
   const look = async () => {
     const out: (PeerStatus & { dev: string })[] = [];
     for (const p of link.peers()) {
       try {
-        const st = (await mesh.call(p.dev, STATUS, {}, { timeoutMs: 5000 })) as PeerStatus;
-        if (st && typeof st.app === "string") out.push({ ...st, dev: p.dev });
+        const st = cleanStatus(await mesh.call(p.dev, STATUS, {}, { timeoutMs: 5000 }));
+        if (st) out.push({ ...st, dev: p.dev });
       } catch {
         // an older version, or gone for a moment
       }
     }
     activity.peers = out;
+    // written only when something in it changed (not every 20 s)
+    const body = JSON.stringify({ me: { ...mine(), at: 0 }, peers: out.map((p) => ({ ...p, at: 0 })) });
+    if (body === written) return;
+    written = body;
     await writeFile(join(stateDir, "peers.json"), JSON.stringify({ at: Date.now(), me: mine(), peers: out }, null, 2)).catch(() => undefined);
   };
   const timer = setInterval(() => void look(), 20_000);
