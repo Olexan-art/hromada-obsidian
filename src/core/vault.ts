@@ -127,6 +127,12 @@ export interface VaultOptions {
   trashBurstMs?: number;
   /** The vault's folder was moved or restored on purpose: take it as it is now (after a root_changed stop). */
   confirmRoot?: boolean;
+  /** Reachable from the internet with nothing in between (default on): the router forwards a port to this computer
+   * (UPnP or NAT-PMP), the computers tell each other where they can be reached, and an invitation carries the public
+   * address. Off: only the local network (and a relay, if set). */
+  internet?: boolean;
+  /** Notes the file sync leaves alone for now (a live session keeps them in step): asked on every pass. */
+  hold?: (path: string) => boolean;
   onError?: (e: unknown) => void;
 }
 
@@ -137,8 +143,15 @@ export interface OfferPreview {
   mode: string;
 }
 
-const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
-const linkOpts = (vault: string, o: VaultOptions) => ({ stateDir: stateOf(vault), every: o.every ?? 60_000, trashBurstMs: o.trashBurstMs ?? 60_000, ...(o.onError ? { onError: o.onError } : {}) });
+/**
+ * A connection that went dead without closing (a laptop off the LAN, a Wi-Fi that dropped) is noticed after this much
+ * silence, and the relay takes over then. hromada's default (a ping every 15 s, 45 s of silence) left a minute
+ * without sync; a ping every 5 s and 20 s of silence notice it within 20 s. Pings go one way, so a computer still on
+ * 0.1 (a ping every 15 s) stays inside the 20 s too. Nothing on the wire changes.
+ */
+export const TIMINGS = { pingMs: 5_000, silentMs: 20_000 };
+const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), node: { timings: TIMINGS }, ...(o.internet !== false ? { nat: { label: "Hromada Sync" } } : {}), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
+const linkOpts = (vault: string, o: VaultOptions) => ({ stateDir: stateOf(vault), every: o.every ?? 60_000, trashBurstMs: o.trashBurstMs ?? 60_000, ...(o.hold ? { hold: o.hold } : {}), ...(o.onError ? { onError: o.onError } : {}) });
 
 const stateOf = (vault: string) => join(vault, ...stateRel().split("/"));
 const meshDirOf = (vault: string) => join(stateOf(vault), "mesh");
@@ -400,4 +413,75 @@ export function copyWrittenHere(sync: VaultSync, copyPath: string, notePath: str
 interface ReplicaView {
   key: { replicaId: Uint8Array };
   state(): { heads: Map<string, { origin: { replicaId: Uint8Array } }[]> };
+}
+
+/** One version of a note, as the signed records tell it: who wrote it (their replica), when, how big. */
+export interface NoteVersion {
+  /** The replica that wrote it (its principal: the same key its computer proves on the mesh). */
+  by: string;
+  /** When it was saved (the file's time on the computer that wrote it). */
+  at: number;
+  size: number;
+  deleted: boolean;
+  /** The text's sha256 (hex), and its chunks - for the text itself, while this computer still holds them. */
+  sha256?: string;
+  chunks: { len: number; sha: Uint8Array }[];
+  /** The version the note holds now. */
+  current: boolean;
+}
+
+interface HistoryView {
+  key: { replicaId: Uint8Array };
+  folder: { principalOf?: (replicaId: Uint8Array) => string };
+  principal: string;
+  state(): {
+    versions: Map<string, { origin: { replicaId: Uint8Array }; content?: { type: string; size?: number; mtime?: number; sha256?: Uint8Array; chunks?: { len: number; sha: Uint8Array }[] } }[]>;
+    view: Map<string, { sha256?: Uint8Array }>;
+  };
+}
+
+/**
+ * Every version of a note this computer has accepted, newest first: from the signed records, so "who" is the computer
+ * whose key signed it - not a name anyone could type.
+ */
+export function noteHistory(sync: VaultSync, path: string): NoteVersion[] {
+  const replica = (sync.link.folder as unknown as { replica: HistoryView }).replica;
+  const st = replica.state();
+  const hex = (u: Uint8Array) => Buffer.from(u).toString("hex");
+  const who = (rid: Uint8Array) => replica.folder.principalOf?.(rid) ?? hex(rid);
+  const now = st.view.get(path)?.sha256;
+  const seen = new Set<string>();
+  const out: NoteVersion[] = [];
+  for (const h of st.versions.get(path) ?? []) {
+    const c = h.content;
+    if (c && c.type !== "file") continue;
+    const sha = c?.sha256 ? hex(c.sha256) : undefined;
+    const key = `${who(h.origin.replicaId)}:${sha ?? "deleted"}:${c?.mtime ?? 0}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ by: who(h.origin.replicaId), at: c?.mtime ?? 0, size: c?.size ?? 0, deleted: !c, ...(sha ? { sha256: sha } : {}), chunks: c?.chunks ?? [], current: !!sha && !!now && sha === hex(now) });
+  }
+  out.sort((a, b) => b.at - a.at);
+  // the text now may equal an older version too (one restored): "now" is the newest of them
+  let first = true;
+  for (const x of out) {
+    if (x.current && !first) x.current = false;
+    else if (x.current) first = false;
+  }
+  return out;
+}
+
+/** This computer's own replica (its principal), to tell "this computer" from the others in the history. */
+export const ownPrincipal = (sync: VaultSync): string => (sync.link.folder as unknown as { replica: HistoryView }).replica.principal;
+
+/** The text of a version, when this computer still holds its chunks (the note itself, the sync trash); else undefined. */
+export async function versionBytes(sync: VaultSync, v: NoteVersion): Promise<Uint8Array | undefined> {
+  if (v.deleted) return new Uint8Array();
+  const parts: Uint8Array[] = [];
+  for (const c of v.chunks) {
+    const b = await sync.link.folder.localChunk(c.sha).catch(() => undefined);
+    if (!b) return undefined;
+    parts.push(b);
+  }
+  return new Uint8Array(Buffer.concat(parts));
 }

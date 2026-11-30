@@ -21,8 +21,11 @@
     "dev": "node esbuild.config.mjs"
   },
   "dependencies": {
-    "@hromada/sync": "0.6.1",
-    "hromada": "5.6.2"
+    "@hromada/sync": "0.6.2",
+    "hromada": "5.6.2",
+    "y-codemirror.next": "0.3.6",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

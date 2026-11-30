@@ -10,3 +10,345 @@
 .hromada-online {
   color: var(--color-green);
 }
+
+/* the status bar item: one icon whose colour says the state, a count only for conflicts */
+.hromada-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hromada-status-icon {
+  display: inline-flex;
+}
+.hromada-status-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.hromada-status-ok .hromada-status-icon {
+  color: var(--color-green);
+}
+.hromada-status-busy .hromada-status-icon {
+  color: var(--color-green);
+  animation: hromada-spin 1.2s linear infinite;
+}
+.hromada-status-alone .hromada-status-icon {
+  color: var(--color-red);
+}
+.hromada-status-stopped .hromada-status-icon,
+.hromada-status-count {
+  color: var(--color-orange);
+}
+.hromada-status-paused .hromada-status-icon,
+.hromada-status-setup .hromada-status-icon {
+  color: var(--text-muted);
+}
+@keyframes hromada-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hromada-status-busy .hromada-status-icon {
+    animation: none;
+  }
+}
+
+/* ---------- people: a round badge with an initial, in the colour of that computer's cursor ---------- */
+.hromada-avatar {
+  --hromada-person: var(--interactive-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--hromada-person);
+  color: #fff;
+  font: 600 10.5px/1 var(--font-interface);
+  letter-spacing: 0;
+  box-shadow: 0 0 0 2px var(--background-primary);
+  flex: none;
+}
+.hromada-avatar.is-large {
+  width: 34px;
+  height: 34px;
+  font-size: 15px;
+}
+
+/* ---------- live editing in a note ---------- */
+/* the other computer's cursor: a thin caret in its colour, its name in a small capsule above that fades when idle */
+.markdown-source-view .cm-ySelectionCaret {
+  border-left-width: 2px !important;
+  margin-left: -1px;
+}
+.markdown-source-view .cm-ySelectionCaretDot {
+  display: none;
+}
+.markdown-source-view .cm-ySelectionInfo {
+  opacity: 1;
+  top: -1.45em;
+  left: -1px;
+  padding: 2px 7px 3px;
+  border-radius: 7px 7px 7px 2px;
+  font: 600 11px/1.2 var(--font-interface);
+  letter-spacing: 0.01em;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.08);
+  animation: hromada-name 4s ease forwards;
+  transition: none;
+}
+.markdown-source-view .cm-ySelectionCaret:hover > .cm-ySelectionInfo {
+  animation: none;
+  opacity: 1;
+}
+@keyframes hromada-name {
+  0%,
+  75% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+/* the other computer's selection: a soft tint of its colour */
+.markdown-source-view .cm-ySelection {
+  border-radius: 3px;
+}
+
+/* the faces at the top right of a note edited live, like the people in a shared document */
+.hromada-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-right: 6px;
+  padding: 0 10px 0 8px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--background-secondary) 70%, transparent);
+  border: 1px solid var(--background-modifier-border);
+  backdrop-filter: blur(12px) saturate(1.4);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease;
+}
+.hromada-presence:hover {
+  background: var(--background-modifier-hover);
+}
+.hromada-faces {
+  display: inline-flex;
+}
+.hromada-faces .hromada-avatar + .hromada-avatar {
+  margin-left: -6px;
+}
+.hromada-presence-label {
+  font: 600 11px/1 var(--font-interface);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.hromada-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-green);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-green) 60%, transparent);
+  animation: hromada-pulse 2.4s ease-out infinite;
+}
+@keyframes hromada-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-green) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+/* "Laptop joined": a capsule at the top of the note for a moment */
+.hromada-joined {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 6px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--background-primary) 78%, transparent);
+  border: 1px solid var(--background-modifier-border);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  font: 500 13px/1 var(--font-interface);
+  color: var(--text-normal);
+  pointer-events: none;
+  animation: hromada-capsule 3.6s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.hromada-joined .hromada-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+@keyframes hromada-capsule {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.96);
+  }
+  10%,
+  80% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -4px) scale(0.98);
+  }
+}
+
+/* ---------- the history of a note ---------- */
+.modal.hromada-history {
+  width: min(960px, 92vw);
+  max-width: 960px;
+  height: min(680px, 86vh);
+}
+.hromada-history .modal-content {
+  height: calc(100% - 40px);
+}
+.hromada-history-body {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 0;
+  height: 100%;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.hromada-history-list {
+  overflow-y: auto;
+  padding: 8px 8px 8px 0;
+  border-right: 1px solid var(--background-modifier-border);
+}
+.hromada-history-day {
+  padding: 14px 10px 6px;
+  font: 600 11px/1 var(--font-interface);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.hromada-history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.hromada-history-row:hover {
+  background: var(--background-modifier-hover);
+}
+.hromada-history-row.is-chosen {
+  background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+.hromada-history-text {
+  flex: 1;
+  min-width: 0;
+}
+.hromada-history-who {
+  font: 600 13px/1.3 var(--font-interface);
+  color: var(--text-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hromada-history-when {
+  font: 400 12px/1.3 var(--font-interface);
+  color: var(--text-muted);
+}
+.hromada-history-now {
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-green) 16%, transparent);
+  color: var(--color-green);
+  font: 600 10.5px/1.3 var(--font-interface);
+}
+.hromada-history-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 0 0 20px;
+}
+.hromada-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+.hromada-history-headwho {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hromada-history-actions {
+  display: flex;
+  gap: 8px;
+}
+.hromada-history-legend,
+.hromada-history-empty,
+.hromada-history-gone {
+  font: 400 12.5px/1.45 var(--font-interface);
+  color: var(--text-muted);
+  padding-bottom: 10px;
+}
+.hromada-history-diff {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 0;
+  border-radius: 12px;
+  background: var(--background-secondary);
+  font: 400 13.5px/1.6 var(--font-text);
+}
+.hromada-diff-line {
+  display: flex;
+  gap: 8px;
+  padding: 0 14px 0 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.hromada-diff-mark {
+  display: inline-flex;
+  width: 14px;
+  flex: none;
+  padding-top: 4px;
+  color: var(--text-faint);
+}
+.hromada-diff-mark svg {
+  width: 12px;
+  height: 12px;
+}
+.hromada-diff-line.is-add {
+  background: color-mix(in srgb, var(--color-green) 13%, transparent);
+}
+.hromada-diff-line.is-add .hromada-diff-mark {
+  color: var(--color-green);
+}
+.hromada-diff-line.is-del {
+  background: color-mix(in srgb, var(--color-red) 11%, transparent);
+}
+.hromada-diff-line.is-del .hromada-diff-text {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-red) 55%, transparent);
+  color: var(--text-muted);
+}
+.hromada-diff-line.is-del .hromada-diff-mark {
+  color: var(--color-red);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hromada-live-dot,
+  .hromada-joined,
+  .markdown-source-view .cm-ySelectionInfo {
+    animation: none;
+  }
+}

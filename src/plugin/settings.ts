@@ -93,8 +93,33 @@ export class HromadaSettingTab extends PluginSettingTab {
         );
     }
 
+    // reachable from the internet: the router forwards a port to this computer (no server in between)
+    new Setting(c).setHeading().setName(L("З'єднання з інтернету", "Connections from the internet"));
+    const reach = sync?.mesh.reachable();
+    const reachText = !p.saved.internet && p.saved.internet !== undefined
+      ? L("Вимкнено: лише локальна мережа (і relay, якщо вказано).", "Off: only the local network (and a relay, if set).")
+      : !reach
+        ? L("Перевіряю роутер…", "Checking the router…")
+        : reach.external
+          ? L(`✓ Досяжний напряму: роутер відкрив порт (${reach.via === "upnp" ? "UPnP" : "NAT-PMP"}), адреса ${reach.external}. Інші ваші комп'ютери з'єднаються з цим з будь-якої мережі.`, `✓ Reachable directly: the router opened a port (${reach.via === "upnp" ? "UPnP" : "NAT-PMP"}), address ${reach.external}. Your other computers connect to this one from any network.`)
+          : reach.ipv6.length
+            ? L(`✓ Досяжний через IPv6 (${reach.ipv6[0]}), якщо роутер пропускає вхідні з'єднання IPv6.`, `✓ Reachable over IPv6 (${reach.ipv6[0]}), where the router lets incoming IPv6 in.`)
+            : L(`✗ Не досяжний з інтернету: ${reach.why ?? ""}. Досить, щоб досяжним був хоча б один ваш комп'ютер (наприклад, домашній) — інші з'єднуються з ним. Інакше: увімкніть UPnP у налаштуваннях роутера або вкажіть relay нижче.`, `✗ Not reachable from the internet: ${reach.why ?? ""}. One of your computers being reachable is enough (the one at home, say) - the others connect to it. Else: turn UPnP on in the router's settings, or set a relay below.`);
+    new Setting(c)
+      .setName(L("Дозволити з'єднання з інтернету", "Allow connections from the internet"))
+      .setDesc(L("Плагін просить ваш роутер (UPnP / NAT-PMP) переслати один порт на цей комп'ютер, щоб ваші інші комп'ютери з'єднувалися напряму з будь-якої мережі. Ніяких серверів між ними. Порт закривається, коли Obsidian закрито.", "The plugin asks your router (UPnP / NAT-PMP) to forward one port to this computer, so your other computers connect directly from any network. No server in between. The port is closed when Obsidian closes."))
+      .addToggle((t) =>
+        t.setValue(p.saved.internet !== false).onChange(async (v) => {
+          p.saved.internet = v;
+          await p.save();
+          await p.applyRelay(p.saved.relay);
+          this.display();
+        }),
+      );
+    c.createEl("p", { cls: "setting-item-description hromada-reach", text: reachText });
+
     // the user's own relay, for computers that cannot reach each other on one network
-    new Setting(c).setHeading().setName(L("Через інтернет (свій relay)", "Over the internet (your relay)"));
+    new Setting(c).setHeading().setName(L("Запасний шлях: свій relay", "A fallback: your own relay"));
     const about = c.createEl("p", { cls: "setting-item-description" });
     about.appendText(L("У локальній мережі relay не потрібен. Щоб з'єднати комп'ютери в різних мережах, запустіть relay на будь-якому сервері: ", "On a local network no relay is needed. To join computers on different networks, run a relay on any server: "));
     about.createEl("code", { text: L("npx hromada relay --token ВАШ_ТОКЕН", "npx hromada relay --token YOUR_TOKEN") });
@@ -237,6 +262,7 @@ function diagnostics(p: HromadaSyncPlugin) {
     platform: `${process.platform} ${process.arch}`,
     role: p.saved.role ?? "none",
     relay: p.saved.relay ? "set" : "none",
+    internet: s?.mesh.reachable() ? { via: s.mesh.reachable()!.via, reachable: !!s.mesh.reachable()!.external, cgnat: s.mesh.reachable()!.cgnat } : p.saved.internet === false ? "off" : "unknown",
     stopped: p.stopped?.code ?? null,
     peersOnline: s?.link.peers().length ?? 0,
     peers: s?.activity.peers.map((q) => ({ app: q.app, files: q.files, lastChange: q.lastChange })) ?? [],

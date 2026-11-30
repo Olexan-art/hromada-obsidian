@@ -13,7 +13,7 @@ const result = await build({
   format: "cjs",
   platform: "node",
   target: "node20",
-  external: ["obsidian", "electron", ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
+  external: ["obsidian", "electron", "@codemirror/*", "@lezer/*", ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
   minify: process.argv.includes("--minify"),
   sourcemap: process.argv.includes("--minify") ? false : "inline",
   legalComments: "eof",

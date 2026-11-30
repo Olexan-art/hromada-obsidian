@@ -7,3 +7,4 @@ data.json
 field/run/
 field/out/
 field/run.log
+field/*.log

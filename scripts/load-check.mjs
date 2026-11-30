@@ -24,13 +24,14 @@ class Setting {}
 class FileSystemAdapter {}
 class App {}
 class Menu {}
+class MarkdownView {}
 class PluginSettingTab {}
 const fail = (msg) => {
   console.error(`load-check: ${msg}`);
   process.exit(1);
 };
 const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, TFile: class {}, getLanguage: () => "en" } : nodeRequire(id));
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab, Menu, MarkdownView, TFile: class {}, getLanguage: () => "en" } : nodeRequire(id));
 
 // in Obsidian the global timers are the browser's; the bundle must bring Node's own (the libraries call .unref())
 if (!readFileSync(file, "utf8").slice(0, 400).includes('require("node:timers")')) fail("main.js does not bring Node's timers (see esbuild.config.mjs)");
@@ -86,6 +87,44 @@ try {
   console.log("status: the desktop sees " + a.activity.peers.map((p) => p.name + " " + p.app + ", " + p.files + " files").join("; "));
   console.log("activity: " + b.activity.log.map((e) => e.kind + (e.paths ? ":" + e.paths.join("|") : e.peer ? ":" + e.peer : "")).join(", "));
   console.log("two vaults: the code connected them, notes went both ways, .obsidian/ stayed on each computer");
+
+  // live editing: both open the same note with the same text - one session, edits and cursors both ways, and it ends
+  // when one closes the note; with different texts no session starts (the file sync brings them together first)
+  {
+    const texts = { a: new Map([["Live.md", "# Live\n"]]), b: new Map([["Live.md", "# Live\n"]]) };
+    const got = { a: [], b: [] };
+    const hub = (s, side, name) =>
+      new mod.LiveHub(s.mesh, s.link, { user: { name, color: "#3b82f6" }, text: (p) => texts[side].get(p), started: (x) => got[side].push(["start", x]), ended: (p) => got[side].push(["end", p]) });
+    const ha = hub(a, "a", "desktop");
+    const hb = hub(b, "b", "laptop");
+    try {
+      ha.setOpen(["Live.md"]);
+      hb.setOpen(["Live.md"]);
+      await until("a live session on both", () => ha.session("Live.md") && hb.session("Live.md"), 20_000);
+      if (!ha.held("Live.md") || !hb.held("Live.md")) fail("a note in a live session is not held from the file sync");
+      const [sa, sb] = [ha.session("Live.md"), hb.session("Live.md")];
+      if (sa.text.toString() !== "# Live\n" || sb.text.toString() !== "# Live\n") fail(`the text was put in twice: ${JSON.stringify(sb.text.toString())}`);
+      sa.text.insert(sa.text.length, "typed on the desktop\n");
+      sb.text.insert(0, "> ");
+      await until("edits both ways", () => sa.text.toString() === sb.text.toString() && sb.text.toString().includes("typed on the desktop") && sa.text.toString().startsWith("> "), 10_000);
+      sa.awareness.setLocalStateField("cursor", { at: 3 });
+      await until("the cursor of the desktop on the laptop", () => [...sb.awareness.getStates().values()].some((v) => v.user?.name === "desktop" && v.cursor?.at === 3), 10_000);
+      ha.setOpen([]);
+      await until("closing the note ends the session on the other side", () => !hb.session("Live.md") && got.b.some((e) => e[0] === "end"), 10_000);
+      if (ha.held("Live.md") || hb.held("Live.md")) fail("a note stays held after its session");
+      // different texts: no session
+      texts.a.set("Other.md", "one");
+      texts.b.set("Other.md", "two");
+      ha.setOpen(["Other.md"]);
+      hb.setOpen(["Other.md"]);
+      await new Promise((r) => setTimeout(r, 3000));
+      if (ha.session("Other.md") || hb.session("Other.md")) fail("a session started over two different texts");
+      console.log(`live: one session over the same text (${JSON.stringify(sb.text.toString())}), edits and a cursor both ways, held while on, ended by closing; none over different texts`);
+    } finally {
+      ha.close();
+      hb.close();
+    }
+  }
 
   // a third computer sees the invitation and declines it: nothing of the folder or the mesh is left there
   const vc = join(root, "declined");

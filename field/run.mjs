@@ -147,7 +147,7 @@ try {
     );
     await shot(L, "03-accept.png");
     await inWin(L, `await click("Accept and sync");`);
-    const n = await inWin(L, `return await wait("the notes arrive", async () => (await read("Trips/Alps 2026.md"))?.includes("Alps") && app.vault.getMarkdownFiles().length, 60000);`);
+    const n = await inWin(L, `return await wait("the notes arrive", async () => (await read("Trips/Alps 2026.md"))?.includes("Innsbruck") && app.vault.getMarkdownFiles().length, 60000);`);
     await inWin(D, `await wait("connected", () => document.querySelector(".modal")?.textContent.includes("✓"), 30000);`);
     await shot(D, "04-connected.png");
     await inWin(D, `await click("Done", 5000);`);
@@ -262,6 +262,9 @@ try {
     docker("network", "connect", "hf-net-a", "hf-desktop");
     docker("network", "connect", "hf-net-b", "hf-laptop");
     for (const [c] of both) await inWin(c, `await p().applyRelay(arg); await wait("reopened", () => p().sync, 30000);`, relay);
+    // both on the LAN with the relay set: the LAN connection is the one in use when the LAN goes
+    await inWin(D, `await wait("the Laptop online", () => p().sync.link.peers().length > 0, 30000);`);
+    await sleep(10_000);
     docker("network", "disconnect", "hf-lan", "hf-laptop");
     docker("network", "disconnect", "hf-lan", "hf-desktop");
     const t0 = Date.now();
@@ -273,7 +276,9 @@ try {
     // back on one LAN for what follows
     docker("network", "connect", "hf-lan", "hf-desktop");
     docker("network", "connect", "hf-lan", "hf-laptop");
-    return `no common network; Laptop→Desktop in ${s.toFixed(1)} s, and back`;
+    // a dead LAN connection is noticed within 20 s (field ping 5 s, silence 20 s), then the relay takes over
+    if (s > 40) throw new Error(`the relay took over only after ${s.toFixed(1)} s (want under 40 s)`);
+    return `the LAN cut while in use; through the relay Laptop→Desktop in ${s.toFixed(1)} s, and back`;
   });
 
   await check("6. turned off and on at once: no lock, no welcome, still syncing", async () => {
@@ -288,6 +293,113 @@ try {
     await inWin(D, `await app.vault.create("After reload.md", "still syncing${NL}");`);
     await inWin(L, `await wait("a note after the reload", async () => (await read("After reload.md"))?.includes("still"), 60000);`);
     return "both reopened the same replica and synced a new note";
+  });
+
+  await check("7. the status bar and its menu: busy, in step, the other computer paused", async () => {
+    const cls = `return [...p().status.classList].find(c => c.startsWith("hromada-status-")) ?? "";`;
+    await inWin(D, `await wait("in step", () => p().status.classList.contains("hromada-status-ok"), 30000);`);
+    // files moving: the icon turns busy for a moment on the computer that receives
+    const busy = inWin(D, `return await wait("busy", () => p().status.classList.contains("hromada-status-busy"), 20000);`);
+    await inWin(L, `await app.vault.create("Status check.md", "the status bar turns busy${NL}");`);
+    await busy;
+    await inWin(D, `await wait("in step again", () => p().status.classList.contains("hromada-status-ok"), 20000);`);
+    const tip = await inWin(D, `return p().status.getAttribute("aria-label");`);
+    if (!tip.includes("Laptop")) throw new Error(`the tooltip does not name the Laptop: ${tip}`);
+    // the menu: every computer with its version, and what each action does
+    await inWin(D, `p().status.click(); await wait("the menu", () => document.querySelector(".menu"), 5000);`);
+    await sleep(400);
+    await shot(D, "12-menu.png");
+    const items = await inWin(D, `return [...document.querySelectorAll(".menu .menu-item-title")].map(e => e.textContent);`);
+    await inWin(D, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })); document.querySelector(".menu")?.remove();`);
+    if (!items.some((t) => t.startsWith("Laptop — online · Hromada"))) throw new Error(`the menu does not list the Laptop online: ${JSON.stringify(items)}`);
+    if (!items.some((t) => t.startsWith("Pause"))) throw new Error("no Pause in the menu");
+    // the Laptop pauses: the Desktop shows it offline, and nothing from the Laptop arrives until it resumes
+    await inWin(L, `await p().pause();`);
+    await inWin(D, `await wait("alone", () => p().status.classList.contains("hromada-status-alone"), 40000);`);
+    const lpaused = await inWin(L, cls);
+    await inWin(L, `await app.vault.create("While paused.md", "written while paused${NL}");`);
+    await sleep(6000);
+    const leaked = await inWin(D, `return !!app.vault.getAbstractFileByPath("While paused.md");`);
+    if (leaked) throw new Error("a note went out while the Laptop was paused");
+    await inWin(D, `p().status.click(); await wait("the menu", () => document.querySelector(".menu"), 5000);`);
+    await sleep(400);
+    await shot(D, "13-menu-offline.png");
+    const off = await inWin(D, `return [...document.querySelectorAll(".menu .menu-item-title")].map(e => e.textContent);`);
+    await inWin(D, `document.querySelector(".menu")?.remove();`);
+    if (!off.some((t) => t.startsWith("Laptop — offline"))) throw new Error(`the menu does not show the Laptop offline: ${JSON.stringify(off)}`);
+    await inWin(L, `await p().unpause();`);
+    await inWin(D, `await wait("the note made while paused arrives", async () => (await read("While paused.md"))?.includes("paused"), 60000);`);
+    await inWin(D, `await wait("in step after the pause", () => p().status.classList.contains("hromada-status-ok") || p().status.classList.contains("hromada-status-busy"), 30000);`);
+    return `busy → in step; menu lists the Laptop with its version; the Laptop paused: ${lpaused} there, offline here, nothing sent until it resumed`;
+  });
+
+  await check("8. live editing: one note open on both, typing shows on the other with its cursor and name", async () => {
+    const path = "Projects/Release notes.md";
+    const open = `const f = app.vault.getAbstractFileByPath(arg); const leaf = app.workspace.getLeaf(true); await leaf.openFile(f, { state: { mode: "source" } }); app.workspace.setActiveLeaf(leaf, { focus: true });`;
+    for (const [c] of both) await inWin(c, open, path);
+    const t0 = Date.now();
+    for (const [c] of both) await inWin(c, `await wait("a live session", () => p().live?.hub.session(arg), 30000);`, path);
+    const startS = (Date.now() - t0) / 1000;
+    await sleep(700);
+    await shot(L, "14a-joined.png");
+    const editor = `const v = app.workspace.getLeavesOfType("markdown").map((l) => l.view).find((x) => x.file?.path === arg && x.editor); if (!v) throw new Error("the note is not open in an editor");`;
+    // the Desktop types at the top; the Laptop sees the text at once
+    const t1 = Date.now();
+    await inWin(D, `${editor} v.editor.replaceRange("Typed live on the Desktop. ", { line: 2, ch: 0 }); v.editor.setCursor({ line: 2, ch: 27 });`, path);
+    await inWin(L, `${editor} await wait("the text on the Laptop", () => v.editor.getValue().includes("Typed live on the Desktop. "), 10000);`, path);
+    const lag = (Date.now() - t1) / 1000;
+    // and the other way, at the same time as the Desktop types more
+    await inWin(L, `${editor} v.editor.replaceRange("${NL}Added on the Laptop.", { line: v.editor.lastLine(), ch: v.editor.getLine(v.editor.lastLine()).length });`, path);
+    await inWin(D, `${editor} v.editor.replaceRange("More from the Desktop. ", { line: 2, ch: 27 });`, path);
+    await inWin(D, `${editor} await wait("both edits on the Desktop", () => v.editor.getValue().includes("Added on the Laptop.") && v.editor.getValue().includes("More from the Desktop."), 10000);`, path);
+    const same = await Promise.all(both.map(([c]) => inWin(c, `${editor} return v.editor.getValue();`, path)));
+    await inWin(L, `await wait("the same text on both", () => true, 100);`);
+    if (same[0] !== same[1]) {
+      await sleep(2000);
+      const again = await Promise.all(both.map(([c]) => inWin(c, `${editor} return v.editor.getValue();`, path)));
+      if (again[0] !== again[1]) throw new Error("the two editors differ after typing on both");
+    }
+    // the Desktop's cursor with its name, in the Laptop's editor
+    await inWin(D, `${editor} v.editor.focus(); v.editor.setCursor({ line: 2, ch: 50 });`, path);
+    const caret = await inWin(L, `return (await wait("the Desktop's cursor", () => [...document.querySelectorAll(".cm-ySelectionInfo")].map(e => e.textContent).find(t => t.includes("Desktop")), 15000));`);
+    await inWin(L, `${editor} v.editor.focus(); v.editor.setCursor({ line: v.editor.lastLine(), ch: 5 }); closeModals(); document.querySelectorAll(".notice").forEach((n) => n.remove());`, path);
+    await inWin(D, `document.querySelectorAll(".notice").forEach((n) => n.remove());`);
+    await sleep(800);
+    await shot(L, "14-live-laptop.png");
+    await shot(D, "15-live-desktop.png");
+    // the file sync leaves the note alone meanwhile: no conflict copy appears, though both saved it
+    await sleep(5000);
+    // both close the note: the session ends, the file sync records the one text, and no conflict copy is made
+    for (const [c] of both) await inWin(c, `for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === arg) leaf.detach();`, path);
+    for (const [c] of both) await inWin(c, `await wait("the session ended", () => !p().live?.hub.session(arg), 30000);`, path);
+    await sleep(8000);
+    const disk = await Promise.all(both.map(([c]) => inWin(c, `return await read(arg);`, path)));
+    if (disk[0] !== disk[1]) throw new Error("after the session the two files differ");
+    if (!disk[0].includes("Typed live on the Desktop.") || !disk[0].includes("Added on the Laptop.")) throw new Error("an edit made live is missing from the file");
+    const copies = await Promise.all(both.map(([c]) => inWin(c, `return p().conflicts();`)));
+    if (copies.some((n) => n > 0)) throw new Error(`conflict copies after a live session: ${copies}`);
+    return `session in ${startS.toFixed(1)} s; the Desktop's typing on the Laptop in ${lag.toFixed(2)} s; edits both ways at once agree; the cursor "${caret}" shown; after closing both files equal, no conflict copy`;
+  });
+
+  await check("9. the history of a note: who and when, the difference, restore an older version", async () => {
+    const path = "Projects/Release notes.md";
+    await inWin(D, `closeModals(); p().history(arg); await wait("the history", () => document.querySelector(".hromada-history .hromada-history-row"), 10000);`, path);
+    const rows = await inWin(D, `return [...document.querySelectorAll(".hromada-history-row")].map(r => r.querySelector(".hromada-history-who").textContent);`);
+    if (rows.length < 3) throw new Error(`only ${rows.length} versions listed: ${JSON.stringify(rows)}`);
+    if (!rows.some((r) => r.includes("Desktop (this computer)")) || !rows.some((r) => r === "Laptop")) throw new Error(`the history does not name both computers: ${JSON.stringify(rows)}`);
+    // an older version: what changed since, then restore it
+    // an older version whose text this computer still holds (the in-between ones of a burst are not kept)
+    const k = await inWin(D, `const rs = [...document.querySelectorAll(".hromada-history-row")]; for (let i = 1; i < rs.length; i++) { if (rs[i].querySelector(".hromada-history-now")) continue; document.querySelectorAll(".hromada-history-row")[i].click(); const got = await wait("the version", () => document.querySelector(".hromada-diff-line.is-add, .hromada-diff-line.is-del, .hromada-history-gone"), 10000); if (!got.classList.contains("hromada-history-gone")) return i; } throw new Error("no older version with its text kept");`);
+    await sleep(400);
+    await shot(D, "16-history.png");
+    const diff = await inWin(D, `return { add: document.querySelectorAll(".hromada-diff-line.is-add").length, del: document.querySelectorAll(".hromada-diff-line.is-del").length };`);
+    const before = await inWin(D, `return await read(arg);`, path);
+    await inWin(D, `await click("Restore this version", 5000);`);
+    const after = await inWin(D, `return await wait("restored", async () => { const t = await read(arg); return t !== arg2 && t; }, 10000);`.replace("arg2", JSON.stringify(before)), path);
+    await inWin(L, `await wait("the restored text on the Laptop", async () => (await read(arg[0])) === arg[1], 30000);`, [path, after]);
+    const more = await inWin(D, `closeModals(); p().history(arg); await wait("the history again", () => document.querySelector(".hromada-history-row"), 10000); const n = document.querySelectorAll(".hromada-history-row").length; closeModals(); return n;`, path);
+    if (more !== rows.length + 1) throw new Error(`restoring did not add one version (${rows.length} → ${more})`);
+    return `${rows.length} versions by ${[...new Set(rows)].join(", ")}; version ${k + 1}: +${diff.add} −${diff.del} lines against now; restored as a new version (${more}), on the Laptop too`;
   });
 
   await check("settings tab: peers and recent events", async () => {

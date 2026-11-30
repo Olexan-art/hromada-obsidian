@@ -1,5 +1,3 @@
-# Release notes
-
 What ships in the next version:
 
 - Faster start

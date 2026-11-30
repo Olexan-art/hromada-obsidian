@@ -2,14 +2,17 @@
 // while Obsidian is open. Obsidian's vault events become passes over just those paths (after ~2.5 s of quiet); a full
 // pass runs every minute as a safety net. The status bar says what is going on; a click opens a menu with the rest.
 import { hostname } from "node:os";
-import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
+import { FileSystemAdapter, Notice, Plugin, type TAbstractFile, TFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
 import { clearOwnLocks, copyWrittenHere, createVaultSync, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
 
 /** The previous instance's close, kept on the window across a plugin reload (an update by BRAT, off and on again): the
  * new instance waits for it before it opens the same folder. */
 const closing = window as unknown as { __hromadaSyncClosing?: Promise<unknown> };
-import { L, ago, listNames, originalOf } from "./i18n.js";
+import { L, listNames, originalOf } from "./i18n.js";
+import { HistoryModal, historyNames } from "./history.js";
+import { LiveEditors } from "./live.js";
+import { type Computer, drawStatus, openMenu } from "./status.js";
 import { AcceptModal, ConfirmModal, ConflictsModal, InviteModal, StopModal, WelcomeModal } from "./modals.js";
 import { HromadaSettingTab } from "./settings.js";
 
@@ -25,10 +28,20 @@ export interface Saved {
   deviceName?: string;
   /** Sync trash items already restored here (their trash paths): shown as restored, not offered again. */
   restored?: string[];
+  /** Sync paused on this computer by the person (kept across restarts). */
+  paused?: boolean;
+  /** The other computers seen online, by name: their version and when (for the menu, also when they are off). */
+  seen?: Record<string, { app?: string; at: number }>;
+  /** Reachable from the internet through the router (UPnP / NAT-PMP); default on. */
+  internet?: boolean;
+  /** The other computers' names by their replica (principal), for the history when they are off. */
+  names?: Record<string, string>;
 }
 
 export default class HromadaSyncPlugin extends Plugin {
   sync?: VaultSync;
+  /** Live editing of open notes with the other computers (0.2). */
+  live?: LiveEditors;
   saved: Saved = {};
   status?: HTMLElement;
   /** A safety stop in force (mass_change, root_changed, locked): passes wait for the person's answer. */
@@ -37,6 +50,99 @@ export default class HromadaSyncPlugin extends Plugin {
   flushTimer?: number;
   firstPending = 0;
   private shown = new Set<string>();
+  /** Passes running now, and when files last moved: the status bar turns busy for a moment. */
+  private running = 0;
+  private movedAt = 0;
+  private seenSavedAt = 0;
+
+  get paused(): boolean {
+    return this.saved.paused === true;
+  }
+
+  get version(): string {
+    return this.manifest.version;
+  }
+
+  busy(): boolean {
+    return this.running > 0 || Date.now() - this.movedAt < 2500;
+  }
+
+  /** Every other computer seen: online now (with the status it told) or when it was last online. */
+  computers(): Computer[] {
+    this.saved.seen ??= {};
+    const seen = this.saved.seen;
+    const now = Date.now();
+    const online = new Set<string>();
+    if (this.sync) {
+      const live = new Set(this.sync.link.peers().map((p) => p.dev));
+      for (const m of this.sync.mesh.members()) if (live.has(m.dev) && m.name) online.add(m.name);
+      for (const p of this.sync.activity.peers) online.add(p.name);
+      let fresh = false;
+      for (const name of online) {
+        const app = this.sync.activity.peers.find((p) => p.name === name)?.app ?? seen[name]?.app;
+        if (!seen[name]) fresh = true;
+        seen[name] = { ...(app ? { app } : {}), at: now };
+      }
+      // remembered for the menu when they are off: written when one is new, else at most once a minute
+      if (fresh || now - this.seenSavedAt > 60_000) {
+        this.seenSavedAt = now;
+        void this.save();
+      }
+    }
+    return Object.entries(seen)
+      .map(([name, v]) => ({ name, online: online.has(name), ...(v.app ? { app: v.app } : {}), lastSeen: v.at }))
+      .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+  }
+
+  endLive() {
+    this.live?.close();
+    this.live = undefined;
+  }
+
+  /** Notes edited live now, with the names of the other computers in each. */
+  liveNotes(): { path: string; with: string[] }[] {
+    const sync = this.sync;
+    if (!this.live || !sync) return [];
+    const names = new Map(sync.mesh.members().map((m) => [m.dev, m.name]));
+    return this.live.sessions((d) => names.get(d) ?? d.slice(0, 8));
+  }
+
+  /** The history of a note: every version, who and when, and what changed. */
+  history(path?: string) {
+    const sync = this.sync;
+    const file = path ? this.app.vault.getFileByPath(path) : this.app.workspace.getActiveFile();
+    if (!file) return void new Notice(L("Відкрийте нотатку, щоб побачити її історію.", "Open a note to see its history."));
+    if (!sync) return void new Notice(L("Історія з'явиться, коли синхронізацію буде налаштовано.", "The history comes once sync is set up."));
+    this.saved.names ??= {};
+    const before = JSON.stringify(this.saved.names);
+    const names = historyNames(sync, this.saved.deviceName ?? sync.mesh.name, this.saved.names);
+    if (JSON.stringify(this.saved.names) !== before) void this.save();
+    new HistoryModal(this.app, file, sync, names).open();
+  }
+
+  openConflicts() {
+    new ConflictsModal(this.app, this).open();
+  }
+
+  /** Stops syncing on this computer until resumed (kept across restarts): nothing is sent or taken. */
+  async pause() {
+    this.saved.paused = true;
+    await this.save();
+    const s = this.sync;
+    this.sync = undefined;
+    this.endLive();
+    await s?.close().catch(() => undefined);
+    this.showStatus();
+    new Notice(L("Синхронізацію на цьому комп'ютері поставлено на паузу.", "Sync is paused on this computer."));
+  }
+
+  async unpause() {
+    this.saved.paused = false;
+    await this.save();
+    await this.reopen();
+    this.showStatus();
+    if (this.sync) new Notice(L("Синхронізацію продовжено.", "Sync resumed."));
+  }
 
   get vaultPath(): string | undefined {
     const a = this.app.vault.adapter;
@@ -44,7 +150,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   opts(extra: Partial<VaultOptions> = {}): VaultOptions {
-    return { onError: this.onError, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...(this.saved.deviceName ? { name: this.saved.deviceName } : {}), ...extra };
+    return { onError: this.onError, hold: (p: string) => this.live?.hub.held(p) ?? false, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...(this.saved.deviceName ? { name: this.saved.deviceName } : {}), ...(this.saved.internet === false ? { internet: false } : {}), ...extra };
   }
 
   conflicts(): number {
@@ -72,12 +178,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   showStatus() {
-    const n = this.conflicts();
-    const tail = n ? ` · ⚠ ${n}` : "";
-    if (this.stopped) return this.status?.setText(`Hromada ⚠ ${L("зупинено", "stopped")}${tail}`);
-    if (!this.sync) return this.status?.setText(`Hromada: ${L("не налаштовано", "not set up")}`);
-    const peers = this.sync.link.peers().length;
-    this.status?.setText(peers > 0 ? `Hromada ● ${peers} · ${L("оновлено", "updated")} ${ago(this.sync.activity.lastChange)}${tail}` : `Hromada ○ ${L("немає з'єднання", "not connected")}${tail}`);
+    if (this.status) drawStatus(this.status, this);
   }
 
   override async onload(): Promise<void> {
@@ -90,11 +191,19 @@ export default class HromadaSyncPlugin extends Plugin {
     this.saved = ((await this.loadData()) as Saved | null) ?? {};
     this.addSettingTab(new HromadaSettingTab(this.app, this));
     this.status.addClass("mod-clickable");
-    this.status.onClickEvent((e) => this.menu(e));
-    this.addRibbonIcon("refresh-cw", "Hromada Sync", (e) => this.menu(e));
+    this.status.onClickEvent((e) => openMenu(e, this));
+    this.addRibbonIcon("refresh-cw", "Hromada Sync", (e) => openMenu(e, this));
     this.addCommand({ id: "sync-now", name: L("Синхронізувати зараз", "Sync now"), callback: () => void this.pass() });
     this.addCommand({ id: "add-computer", name: L("Підключити ще один комп'ютер", "Connect one more computer"), callback: () => this.invite() });
-    this.addCommand({ id: "conflicts", name: L("Конфлікти й кошик", "Conflicts and the trash"), callback: () => new ConflictsModal(this.app, this).open() });
+    this.addCommand({ id: "conflicts", name: L("Конфлікти й кошик", "Conflicts and the trash"), callback: () => this.openConflicts() });
+    this.addCommand({ id: "history", name: L("Історія цієї нотатки", "History of this note"), callback: () => this.history() });
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!(file instanceof TFile) || !this.sync) return;
+        menu.addItem((i) => i.setTitle(L("Історія змін (Hromada)", "Version history (Hromada)")).setIcon("history").onClick(() => this.history(file.path)));
+      }),
+    );
+    this.addCommand({ id: "pause", name: L("Пауза або продовження синхронізації", "Pause or resume sync"), callback: () => void (this.paused ? this.unpause() : this.pause()) });
     this.addCommand({ id: "start", name: L("Почати або підключити синхронізацію", "Start or connect sync"), callback: () => this.welcome() });
     this.addCommand({
       id: "self-check",
@@ -116,33 +225,9 @@ export default class HromadaSyncPlugin extends Plugin {
   override onunload(): void {
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
     // Obsidian does not wait for this: the next instance waits for `closing` before it opens the same folder
+    this.endLive();
     closing.__hromadaSyncClosing = (this.sync?.close() ?? Promise.resolve()).catch(() => undefined);
     this.sync = undefined;
-  }
-
-  /** The status bar's and the ribbon's menu: the state, and what can be done from it. */
-  menu(evt: MouseEvent) {
-    const m = new Menu();
-    const peers = this.sync?.link.peers().length ?? 0;
-    const state = this.stopped
-      ? L("Синхронізацію зупинено — потрібне ваше рішення", "Sync stopped: your answer is needed")
-      : this.sync
-        ? peers
-          ? L(`Підключено: ${peers} · оновлено ${ago(this.sync.activity.lastChange)}`, `Connected: ${peers} · updated ${ago(this.sync.activity.lastChange)}`)
-          : L("Немає з'єднання з іншими комп'ютерами", "Not connected to the other computers")
-        : L("Синхронізацію не налаштовано", "Sync is not set up");
-    m.addItem((i) => i.setTitle(state).setIcon(this.stopped ? "alert-triangle" : peers ? "check-circle" : "circle").setDisabled(!this.stopped).onClick(() => this.resume()));
-    for (const p of this.sync?.activity.peers ?? []) m.addItem((i) => i.setTitle(`${p.name} · Hromada ${p.app}`).setIcon("monitor").setDisabled(true));
-    m.addSeparator();
-    if (!this.sync) m.addItem((i) => i.setTitle(L("Почати або підключити…", "Start or connect…")).setIcon("play").onClick(() => this.welcome()));
-    else {
-      m.addItem((i) => i.setTitle(L("Синхронізувати зараз", "Sync now")).setIcon("refresh-cw").onClick(() => void this.pass()));
-      if (this.sync.role === "owner") m.addItem((i) => i.setTitle(L("Підключити ще один комп'ютер…", "Connect one more computer…")).setIcon("plus").onClick(() => this.invite()));
-      const n = this.conflicts();
-      m.addItem((i) => i.setTitle(n ? L(`Конфлікти (${n}) і кошик…`, `Conflicts (${n}) and the trash…`) : L("Кошик синхронізації…", "Sync trash…")).setIcon(n ? "alert-triangle" : "trash").onClick(() => new ConflictsModal(this.app, this).open()));
-    }
-    m.addItem((i) => i.setTitle(L("Налаштування…", "Settings…")).setIcon("settings").onClick(() => this.openSettings()));
-    m.showAtMouseEvent(evt);
   }
 
   openSettings() {
@@ -176,8 +261,18 @@ export default class HromadaSyncPlugin extends Plugin {
   /** A sync just started or opened: notices for notes that arrive, the status at once. */
   attach(sync: VaultSync) {
     this.sync = sync;
+    this.live?.close();
+    this.live = new LiveEditors(
+      this.app,
+      this,
+      sync,
+      this.saved.deviceName ?? sync.mesh.name,
+      (dev) => sync.mesh.members().find((m) => m.dev === dev)?.name ?? dev.slice(0, 8),
+      (path) => this.history(path),
+    );
     this.stopped = undefined;
     sync.activity.on((e) => {
+      if (e.kind === "sent" || e.kind === "received" || e.kind === "removed") this.movedAt = Date.now();
       this.showStatus();
       if (e.kind === "received" && e.paths?.length && this.saved.notify !== false) new Notice(L("Hromada: отримано ", "Hromada: received ") + listNames(e.paths), 4000);
       if (e.kind === "peer_on") new Notice(L("Hromada: підключився ", "Hromada: connected ") + (e.peer ?? ""), 3000);
@@ -191,7 +286,7 @@ export default class HromadaSyncPlugin extends Plugin {
 
   async reopen(confirmRoot = false) {
     const vault = this.vaultPath;
-    if (!this.saved.folderId || !this.saved.role || !vault) return;
+    if (!this.saved.folderId || !this.saved.role || !vault || this.paused) return;
     try {
       // a previous instance of this plugin in this window (reloaded by an update, or turned off and on) closes first;
       // whatever it could not release, with this process's own PID, is stale
@@ -256,6 +351,7 @@ export default class HromadaSyncPlugin extends Plugin {
     if (!vault) return;
     const yes = await new ConfirmModal(this.app, L("Від'єднати це сховище?", "Unlink this vault?"), L("Синхронізація цього сховища на цьому комп'ютері зупиниться. Усі нотатки лишаться на місці. Щоб підключити знову, знадобиться новий код.", "Sync of this vault stops on this computer. All notes stay. To connect again you will need a new code."), L("Від'єднати", "Unlink"), true).ask();
     if (!yes) return;
+    this.endLive();
     await unlinkVaultSync(vault, this.sync);
     this.sync = undefined;
     this.stopped = undefined;
@@ -271,6 +367,7 @@ export default class HromadaSyncPlugin extends Plugin {
     else delete this.saved.relay;
     await this.save();
     if (this.sync) {
+      this.endLive();
       await this.sync.close().catch(() => undefined);
       this.sync = undefined;
       await this.reopen();
@@ -342,11 +439,15 @@ export default class HromadaSyncPlugin extends Plugin {
 
   async pass(paths?: string[]) {
     if (!this.sync || this.stopped) return void this.showStatus();
+    this.running++;
+    this.showStatus();
     try {
       await this.sync.link.syncNow(paths ? { paths } : {});
-      this.showStatus();
     } catch (e) {
       this.handle(e);
+    } finally {
+      this.running--;
+      this.showStatus();
     }
   }
 }
@@ -355,3 +456,4 @@ export { selfCheck };
 // for scripts/load-check.mjs: the core as bundled, driven without Obsidian
 export { clearOwnLocks, createVaultSync, decodeCode, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync } from "../core/vault.js";
 export { joinMesh } from "hromada/mesh";
+export { LiveHub, textHash } from "../core/live.js";

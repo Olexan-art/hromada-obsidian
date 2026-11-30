@@ -7,9 +7,12 @@ Built on [hromada](https://github.com/Olexan-art/hromada) (an encrypted mesh of 
 [@hromada/sync](https://github.com/Olexan-art/sync) (folder sync that never loses an accepted version). A community
 plugin; not made or endorsed by the Obsidian team.
 
-**Status: beta, desktop (Windows, macOS, Linux).** It syncs a whole vault between your computers while Obsidian is open,
-on a local network, or anywhere through a relay you run. Phones, a background app that syncs with Obsidian closed, and
-syncing Obsidian's own settings are next.
+**Status: beta, desktop (Windows, macOS, Linux).** It keeps a whole vault the same on your computers while Obsidian is
+open - and since 0.2 several computers can edit one note at once, each seeing the others' cursors. Computers on one
+network (at home, in an office) find each other by themselves. Computers in different places (home and work) connect
+directly over the internet too: the plugin asks your router to forward a port, with no server in between ([Network
+use](#network-use)).
+Phones and a background app that syncs with Obsidian closed come after.
 
 ## How it looks
 
@@ -65,8 +68,17 @@ of what is not synced (`.hromada-ignore`), a bug report without secrets, and **U
 - **On your local network**: the plugin listens on a TCP port and finds your other computers with UDP broadcasts on the
   LAN, to connect to the devices of your own mesh. Everything between them is end-to-end encrypted (Noise XX,
   AES-256-GCM) and every change is signed by the computer that made it.
-- **Over the internet, only if you set it up**: a relay you run yourself (`npx hromada relay --token ...`). It passes
-  encrypted bytes and cannot read or change notes.
+- **Over the internet, directly - no server in between**: the plugin asks your own router to forward one TCP port to
+  this computer (UPnP, or NAT-PMP) and learns the router's public address; your computers tell each other where they
+  can be reached and connect directly from any network, and an invitation code carries that address. Only your
+  computer and your router take part: nothing is sent to anyone else. The port is closed again when Obsidian closes;
+  **Settings → Hromada Sync → Allow connections from the internet** turns it off. One of your computers being reachable
+  is enough (the one at home, say): the others connect to it. Where no router of yours forwards (UPnP off, or your
+  provider shares one public address among many customers), the settings say so and why.
+- **A relay, only if you set one**: for networks where nothing else gets through - a relay you run yourself
+  (`npx hromada relay --token ...`). It passes encrypted bytes and cannot read or change notes.
+- **Live editing** (0.2): the text of a note open on two computers at once, and the cursors, go between them over the
+  same encrypted connection.
 - **Nothing else**: no telemetry, no analytics, no servers of ours, no account. The plugin downloads no code; it is
   updated only by Obsidian (Settings → Community plugins) or BRAT.
 
