@@ -202,8 +202,13 @@ export class LiveHub {
       // and it gets this computer's cursor at once
       this.send(dev, { k: "aw", p: s.path, o: s.origin, d: b64(encodeAwarenessUpdate(s.awareness, [s.doc.clientID])) });
     }
-    if (m.k === "up") Y.applyUpdate(s.doc, unb64(m.d), REMOTE);
-    else applyAwarenessUpdate(s.awareness, unb64(m.d), REMOTE);
+    // a damaged frame is dropped (Yjs throws on it), never thrown out of the handler
+    try {
+      if (m.k === "up") Y.applyUpdate(s.doc, unb64(m.d), REMOTE);
+      else applyAwarenessUpdate(s.awareness, unb64(m.d), REMOTE);
+    } catch {
+      // ignored: the next edit carries what is missing
+    }
   }
 
   // ---------- sessions ----------
@@ -251,7 +256,12 @@ export class LiveHub {
       return;
     }
     const doc = new Y.Doc();
-    Y.applyUpdate(doc, state, REMOTE);
+    try {
+      Y.applyUpdate(doc, state, REMOTE);
+    } catch {
+      doc.destroy();
+      return;
+    }
     // two sessions of one note: the one started by the lower id is kept - and only while the texts are still the same
     if (now && (origin > now.origin || doc.getText("note").toString() !== text)) {
       doc.destroy();

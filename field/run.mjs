@@ -340,6 +340,7 @@ try {
     const t0 = Date.now();
     for (const [c] of both) await inWin(c, `await wait("a live session", () => p().live?.hub.session(arg), 30000);`, path);
     const startS = (Date.now() - t0) / 1000;
+    await inWin(L, `document.querySelectorAll(".notice").forEach((n) => n.remove());`);
     await sleep(700);
     await shot(L, "14a-joined.png");
     const editor = `const v = app.workspace.getLeavesOfType("markdown").map((l) => l.view).find((x) => x.file?.path === arg && x.editor); if (!v) throw new Error("the note is not open in an editor");`;
