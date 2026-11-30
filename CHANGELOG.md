@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 - 2026-11-30
+
+After the directory's review of 0.1.1:
+
+- No API newer than the declared Obsidian 1.10 (`setDestructive` came in 1.13; destructive buttons keep `setWarning`).
+- The configuration folder is always the one Obsidian tells (`Vault#configDir`); the plugin never assumes it.
+
 ## 0.1.1 - 2026-11-30
 
 After the Obsidian community directory's review of 0.1.0:

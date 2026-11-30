@@ -43,6 +43,8 @@ new Function("module", "exports", "require", "__filename", "__dirname", readFile
 const mod = module.exports;
 if (typeof mod.default !== "function") fail("main.js has no default export (the plugin class)");
 
+// Obsidian tells the plugin its configuration folder (Vault#configDir); here it is the usual one
+mod.useConfigDir(".obsidian");
 const r = await mod.selfCheck();
 console.log(`self-check: ${r.ok ? "ok" : "FAILED"} (node ${r.node}, ${r.platform}) ${r.steps.join("; ")}${r.error ? ` ${r.error}` : ""}`);
 if (!r.ok) fail("the self-check from the bundle failed");

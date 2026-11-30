@@ -9,11 +9,8 @@ import { L, ago, originalOf } from "./i18n.js";
 /** A text area for a code or rules: full width, monospace (styles.css). */
 const mono = (el: HTMLElement) => el.addClass("hromada-mono");
 
-/** A destructive button: `setDestructive` from Obsidian 1.13, the older `setWarning` before. */
-export const destructive = (b: ButtonComponent): ButtonComponent => {
-  const newer = (b as Partial<Pick<ButtonComponent, "setDestructive">>).setDestructive;
-  return newer ? newer.call(b) : b.setWarning();
-};
+/** A destructive button (the newer API for it starts at Obsidian 1.13; this plugin runs from 1.10). */
+export const destructive = (b: ButtonComponent): ButtonComponent => b.setWarning();
 
 /** `notes/plan.md` + "restored" -> `notes/plan (restored).md`. */
 export function withSuffix(path: string, suffix: string): string {

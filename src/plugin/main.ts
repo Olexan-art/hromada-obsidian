@@ -353,5 +353,5 @@ export default class HromadaSyncPlugin extends Plugin {
 
 export { selfCheck };
 // for scripts/load-check.mjs: the core as bundled, driven without Obsidian
-export { clearOwnLocks, createVaultSync, decodeCode, joinVaultSync, newCode, openVaultSync, unlinkVaultSync } from "../core/vault.js";
+export { clearOwnLocks, createVaultSync, decodeCode, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync } from "../core/vault.js";
 export { joinMesh } from "hromada/mesh";

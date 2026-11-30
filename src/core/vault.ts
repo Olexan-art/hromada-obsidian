@@ -16,21 +16,23 @@ import * as timers from "node:timers";
 import { createMesh, joinMesh, type Mesh } from "hromada/mesh";
 import { SyncError, accept, onOffer, syncFolder, type SyncLink } from "@hromada/sync";
 
-/** Where this plugin keeps everything of sync inside a vault. */
-/** Obsidian's configuration folder in the vault: `Vault#configDir`, set by the plugin with {@link useConfigDir}; the
- * default is only for the core run outside Obsidian (the self-check, the load-check). */
-let configDir = ".obsidian";
+/** Obsidian's configuration folder in the vault (`Vault#configDir`), told by the plugin with {@link useConfigDir}
+ * before anything else; never assumed. */
+let configDir: string | undefined;
 export function useConfigDir(dir: string): void {
   configDir = dir;
 }
 /** Where the sync state lives in a vault, relative to it. */
-export const stateRel = (): string => `${configDir}/plugins/hromada-sync/data/state`;
+export const stateRel = (): string => {
+  if (!configDir) throw new Error("useConfigDir() first: the vault's configuration folder is not known");
+  return `${configDir}/plugins/hromada-sync/data/state`;
+};
 
 /** What .hromada-ignore starts with in a vault: what differs per computer and this plugin itself. */
 export const ignorePreset = (): string => `# Hromada Sync: not synced between computers.
 # Obsidian's own settings stay on each computer for now (each one writes its own, and they would meet as conflicts);
 # syncing settings, themes and plugins is a later, opt-in step.
-${configDir}/
+${configDir ?? ""}/
 # Obsidian's own trash in the vault (when the system trash is off or not there): each computer keeps its own
 .trash/
 `;
