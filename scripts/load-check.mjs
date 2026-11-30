@@ -23,8 +23,9 @@ class Notice {}
 class Setting {}
 class FileSystemAdapter {}
 class App {}
+class PluginSettingTab {}
 const nodeRequire = createRequire(file);
-const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App } : nodeRequire(id));
+const hostRequire = (id) => (id === "obsidian" ? { Plugin, Modal, Notice, Setting, FileSystemAdapter, App, PluginSettingTab } : nodeRequire(id));
 
 const module = { exports: {} };
 new Function("module", "exports", "require", "__filename", "__dirname", readFileSync(file, "utf8"))(module, module.exports, hostRequire, file, resolve("."));
