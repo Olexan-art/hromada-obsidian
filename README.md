@@ -14,6 +14,39 @@ directly over the internet too: the plugin asks your router to forward a port, w
 use](#network-use)).
 Phones and a background app that syncs with Obsidian closed come after.
 
+## New in 0.2
+
+**Several computers in one note at once.** Open the same note on two, three or four computers and type: each sees the
+others' cursors with their names and colours, and the text stays the same everywhere - no conflict copies, no waiting
+for a save. Below, four real Obsidian windows typing at the same time.
+
+![Four Obsidian windows typing into one note at once: each line appears in every window, with the other computers' cursors and names](docs/screenshots/live-4.gif)
+
+<p>
+<img src="docs/screenshots/14a-joined.png" width="49%" alt="A note edited live: a LIVE capsule with the other computer's face at the top right, a short 'Desktop · live' notice, and the Desktop's cursor with its name">
+<img src="docs/screenshots/16-history.png" width="49%" alt="The history of a note: every version, which computer and when, and what changed against the note now, with Restore this version">
+</p>
+
+- **Live editing** (left): a **LIVE** capsule at the top of the note with the faces of the computers in it; when one
+  joins, a short notice says who. Their cursors carry their names, which fade while they do not type.
+- **The history of a note** (right): every version, which computer wrote it and when - from the signed records, not a
+  name anyone could type - what changed against the note now, and **Restore this version** (it becomes a new version:
+  nothing is lost). From the command palette (*History of this note*), a right click on the note, the status bar menu,
+  or a click on the LIVE capsule.
+
+<p>
+<img src="docs/screenshots/12-menu.png" width="49%" alt="The status bar menu: the state in a sentence, each computer online or when last seen with its version, Sync now, Pause, Connect one more computer, the trash, history, settings">
+<img src="docs/screenshots/20-reachable.png" width="49%" alt="Settings: Allow connections from the internet, and 'Reachable directly: the router opened a port (UPnP)'">
+</p>
+
+- **The status bar and its menu** (left): one small icon - spinning while files move, a check when all is in step, a
+  crossed cloud with no other computer, paused, or a warning when a decision is needed; hover for a sentence, click for
+  every computer (online, or when last seen, with its version), **Pause**, and what each action does.
+- **Across the internet, directly** (right): your router forwards a port to this computer on its asking (UPnP or
+  NAT-PMP), so your computers in different places connect to each other with no server in between. The settings say
+  whether this computer is reachable, and why not when it is not.
+- **Back within 20 seconds** when a computer leaves the local network and a relay is set (was up to a minute).
+
 ## How it looks
 
 <p>

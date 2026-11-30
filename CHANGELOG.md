@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.0 - 2026-12-01
+
+- **Live editing**: a note open on two, three or four computers at once is one shared text (Yjs over the encrypted
+  mesh, y-codemirror.next in the editor): each sees the others' cursors with names and colours, a LIVE capsule with
+  their faces at the top of the note, and a short notice when one joins. A session starts only when every computer
+  holds the same text, and one computer (the lowest id) puts it in - never twice; sessions started at the same moment
+  on two sides join the one of the lower id. While it is on, the file sync leaves that note alone (@hromada/sync
+  `hold`), and when it ends both disks hold the same bytes - no conflict copy.
+- **The history of a note**: every version, which computer wrote it and when (from the signed records), what changed
+  against the note now, and Restore this version (written as a new version). From the command palette, a right click
+  on a note, the status bar menu, or the LIVE capsule.
+- **The status bar**: one small icon (moving, in step, no other computer, paused, a decision needed) with a sentence on
+  hover; its menu lists every computer (online, or when last seen, with its version and a hint when it is older),
+  notes edited live, and each action with what it does - Sync now, **Pause** (kept across restarts), Connect one more
+  computer, Conflicts and the trash, History, Settings, Unlink.
+- **Across the internet, directly**: the plugin asks your router to forward a port to this computer (UPnP or NAT-PMP,
+  hromada 5.7), the computers tell each other where they can be reached, and an invitation code carries the public
+  address. No server in between; **Allow connections from the internet** in the settings turns it off, and the
+  settings say whether this computer is reachable, and why not.
+- **A dead connection is noticed within 20 s** (a ping every 5 s): a computer that left the LAN is back through the
+  relay within about 20 s instead of a minute.
+- Field tests: live editing on two, three and four real Obsidian windows; two homes behind NAT routers (one with UPnP,
+  one without) syncing with no relay; the status bar, the menu and the history.
+
 ## 0.1.2 - 2026-11-30
 
 After the directory's review of 0.1.1:
