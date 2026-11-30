@@ -1,6 +1,7 @@
 // The Obsidian plugin: start syncing a vault, connect another computer with a code, and keep the computers in step
 // while Obsidian is open. Obsidian's vault events become passes over just those paths (after ~2.5 s of quiet); a full
 // pass runs every minute as a safety net. The status bar says what is going on; a click opens a menu with the rest.
+import { hostname } from "node:os";
 import { FileSystemAdapter, Menu, Notice, Plugin, type TAbstractFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
 import { clearOwnLocks, createVaultSync, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
@@ -20,6 +21,8 @@ export interface Saved {
   notify?: boolean;
   /** The user's own relay, for computers that cannot reach each other directly. */
   relay?: { host: string; port: number; token?: string };
+  /** This computer's name as the user's other computers see it; set before starting or connecting (the mesh keeps it). */
+  deviceName?: string;
 }
 
 export default class HromadaSyncPlugin extends Plugin {
@@ -39,7 +42,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   opts(extra: Partial<VaultOptions> = {}): VaultOptions {
-    return { onError: this.onError, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...extra };
+    return { onError: this.onError, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...(this.saved.deviceName ? { name: this.saved.deviceName } : {}), ...extra };
   }
 
   conflicts(): number {
@@ -133,7 +136,16 @@ export default class HromadaSyncPlugin extends Plugin {
 
   welcome() {
     if (this.sync) return this.openSettings();
-    new WelcomeModal(this.app, () => void this.create(), (code) => void this.join(code)).open();
+    new WelcomeModal(
+      this.app,
+      this.saved.deviceName ?? hostname(),
+      async (name) => {
+        this.saved.deviceName = name;
+        await this.save();
+      },
+      () => void this.create(),
+      (code) => void this.join(code),
+    ).open();
   }
 
   invite() {

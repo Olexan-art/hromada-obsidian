@@ -1,6 +1,7 @@
 // Settings -> Hromada Sync: the state in plain words, then everything the person may want to change, in the order
 // they need it. The top part repaints itself every 2 s while the tab is open.
 import { connect } from "node:net";
+import { hostname } from "node:os";
 import { type App, Notice, PluginSettingTab, Setting } from "obsidian";
 import { L, ago, listNames } from "./i18n.js";
 import { ConflictsModal } from "./modals.js";
@@ -25,6 +26,15 @@ export class HromadaSettingTab extends PluginSettingTab {
     const sync = p.sync;
     if (!sync) {
       new Setting(c).setHeading().setName(L("Почати", "Start"));
+      new Setting(c)
+        .setName(L("Ім'я цього комп'ютера", "This computer's name"))
+        .setDesc(L("Так його бачитимуть ваші інші комп'ютери. Після старту змінити не можна.", "How your other computers will see it. It cannot be changed after starting."))
+        .addText((t) =>
+          t.setValue(p.saved.deviceName ?? hostname()).onChange(async (v) => {
+            p.saved.deviceName = v.trim() || undefined;
+            await p.save();
+          }),
+        );
       new Setting(c)
         .setName(L("Це перший комп'ютер", "This is the first computer"))
         .setDesc(L("Почніть тут — отримаєте код для інших комп'ютерів.", "Start here and get a code for your other computers."))

@@ -62,13 +62,22 @@ export class ConfirmModal extends Modal {
 
 /** The first window: start syncing here, or connect to a computer that syncs already. */
 export class WelcomeModal extends Modal {
-  constructor(app: App, private start: () => void, private connect: (code: string) => void) {
+  constructor(app: App, private name: string, private setName: (name: string) => Promise<void>, private start: () => void, private connect: (code: string) => void) {
     super(app);
   }
   override onOpen() {
     const c = this.contentEl;
     this.titleEl.setText("Hromada Sync");
     c.createEl("p", { text: L("Синхронізація цього сховища між вашими комп'ютерами: без сервера, без хмари, без акаунта. Усе шифрується наскрізно.", "Sync this vault between your own computers: no server, no cloud, no account. Everything is end-to-end encrypted.") });
+    new Setting(c)
+      .setName(L("Ім'я цього комп'ютера", "This computer's name"))
+      .setDesc(L("Так його бачитимуть ваші інші комп'ютери. Після старту змінити не можна.", "How your other computers will see it. It cannot be changed after starting."))
+      .addText((t) =>
+        t.setValue(this.name).onChange(async (v) => {
+          this.name = v.trim();
+          await this.setName(this.name);
+        }),
+      );
     new Setting(c)
       .setName(L("Це перший комп'ютер", "This is the first computer"))
       .setDesc(L("Почніть тут — отримаєте код для інших.", "Start here and get a code for the others."))
