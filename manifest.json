@@ -1,7 +1,7 @@
 {
   "id": "hromada-sync",
   "name": "Hromada Sync",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minAppVersion": "1.10.0",
   "description": "Peer-to-peer sync of your vault between your own computers: no server, no cloud, no account; end-to-end encrypted.",
   "author": "Olexan-art",

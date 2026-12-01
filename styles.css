@@ -77,8 +77,9 @@
 
 /* ---------- live editing in a note ---------- */
 /* the other computer's cursor: a thin caret in its colour, its name in a small capsule above that fades when idle */
-.markdown-source-view .cm-ySelectionCaret {
-  border-left-width: 2px !important;
+/* more specific than y-codemirror's own theme (no !important needed) */
+.markdown-source-view.mod-cm6 .cm-editor .cm-ySelectionCaret {
+  border-left-width: 2px;
   margin-left: -1px;
 }
 .markdown-source-view .cm-ySelectionCaretDot {
@@ -337,8 +338,7 @@
   background: color-mix(in srgb, var(--color-red) 11%, transparent);
 }
 .hromada-diff-line.is-del .hromada-diff-text {
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--color-red) 55%, transparent);
+  text-decoration-line: line-through;
   color: var(--text-muted);
 }
 .hromada-diff-line.is-del .hromada-diff-mark {

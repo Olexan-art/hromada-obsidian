@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.2.1)
+## 0.2.1 - 2026-12-01
 
 - **Back within seconds after a wake or a change of network** (Wi-Fi to a hotspot, home to a café): the plugin notices
   (the browser's "online", a different set of this computer's addresses, a jump of the clock after sleep) and has
@@ -8,6 +8,8 @@
   address and dialled. In the field tests a laptop moving to another network delivered a note written right after the
   move in about 4 s (it was a minute). hromada 5.7.1, @hromada/sync 0.6.3.
 - **A new public address is told to the other computers at once** (the router answered late, the provider changed it).
+- After the directory's review of 0.2.0: no `!important` and no partly supported `text-decoration-color` in the styles; the
+  history's buttons hand Obsidian no promise.
 - **Public address (optional)** in the settings: a dynamic DNS name with a forwarded port (`office.example.org:41820`),
   for a provider that changes your address every day.
 

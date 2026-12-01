@@ -123,16 +123,17 @@ export class HistoryModal extends Modal {
     const now = await this.app.vault.read(this.file);
     if (!v.current) {
       const restore = actions.createEl("button", { cls: "mod-cta", text: L("Відновити цю версію", "Restore this version") });
-      restore.addEventListener("click", async () => {
-        await this.app.vault.modify(this.file, then);
-        new Notice(L("Відновлено. Попередній текст лишився в історії.", "Restored. The text before stays in the history."));
-        this.close();
+      restore.addEventListener("click", () => {
+        void (async () => {
+          await this.app.vault.modify(this.file, then);
+          new Notice(L("Відновлено. Попередній текст лишився в історії.", "Restored. The text before stays in the history."));
+          this.close();
+        })();
       });
     }
     const copy = actions.createEl("button", { text: L("Копіювати текст", "Copy the text") });
-    copy.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(then);
-      new Notice(L("Скопійовано", "Copied"));
+    copy.addEventListener("click", () => {
+      void navigator.clipboard.writeText(then).then(() => new Notice(L("Скопійовано", "Copied")));
     });
     const legend = this.pane.createDiv({ cls: "hromada-history-legend" });
     legend.setText(v.current ? L("Це текст нотатки зараз.", "This is the note's text now.") : L("Порівняно з тим, що в нотатці зараз: червоне — було в цій версії, зелене — з'явилося потім.", "Against the note as it is now: red was in this version, green came after."));
