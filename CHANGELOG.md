@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 - 2026-12-01
+
+- **Shared folders: one folder of the vault shared with other people**, next to the vault you sync between your own
+  computers. Make one (a command, the status menu, or right-click an empty folder: "Make it a shared folder"), invite
+  someone with a code - "read and edit" or "read only", with no limit or for 1, 7 or 30 days - and they join it with
+  "Join a shared folder". They see that folder only, never the rest of your vault or your own computers: each shared
+  folder has a mesh of its own. No server here either: everything goes directly between the computers, end-to-end
+  encrypted.
+- **You let each device in.** When someone uses your code, your Obsidian asks: "Laptop asks for access to Team - read
+  only. Let them in?" Nothing of the folder reaches a device before you say yes; no answer within a minute is a no.
+  Keep Obsidian open on your computer while they connect.
+- **Who has access**: everyone in a shared folder, online or not, their role and until when. The owner changes a role
+  (a reader made an editor writes at once; an editor made a reader cannot write from that moment), extends someone's
+  time, or takes access back - also while that person is away. A member can leave a folder; its notes stay as plain
+  files.
+- **Marks in the file tree**: each shared folder has a coloured edge and a word for your role in it - owner, can edit,
+  read only - and who is in it on hover.
+- **Live editing in shared folders, safely**: edits are taken only from people who may write the folder now, checked
+  on every edit; a reader sees the others typing, read-only. Notes outside the folder, oversized or flooding messages
+  are refused; someone dropped from a session stays out of it.
+- **A file larger than 50 MB is not synced in a shared folder** (signed by the owner; it stays on the computer it was
+  made on). Your own vault has no limit. At most 5 shared folders for now.
+- **Your own vault's sync is unchanged**: its state stays as 0.2 wrote it, so going back to 0.2.1 keeps working; it only
+  leaves the shared folders alone. Shared folders need 0.3.0 on every computer that joins them.
+- hromada 5.7.2, @hromada/sync 0.6.4. Unit tests (real meshes in one process) and a field scenario in Obsidian.
+
 ## 0.2.1 - 2026-12-01
 
 - **Back within seconds after a wake or a change of network** (Wi-Fi to a hotspot, home to a café): the plugin notices

@@ -1,6 +1,6 @@
 {
   "name": "hromada-obsidian",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Hromada Sync for Obsidian: the plugin and the background app, over hromada and @hromada/sync.",
