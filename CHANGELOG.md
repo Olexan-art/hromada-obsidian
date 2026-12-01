@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (0.2.1)
+
+- **Back within seconds after a wake or a change of network** (Wi-Fi to a hotspot, home to a café): the plugin notices
+  (the browser's "online", a different set of this computer's addresses, a jump of the clock after sleep) and has
+  hromada reconnect at once - dead connections dropped, the router asked again, the other computers told the new
+  address and dialled. In the field tests a laptop moving to another network delivered a note written right after the
+  move in about 4 s (it was a minute). hromada 5.7.1, @hromada/sync 0.6.3.
+- **A new public address is told to the other computers at once** (the router answered late, the provider changed it).
+- **Public address (optional)** in the settings: a dynamic DNS name with a forwarded port (`office.example.org:41820`),
+  for a provider that changes your address every day.
+
 ## 0.2.0 - 2026-12-01
 
 - **Live editing**: a note open on two, three or four computers at once is one shared text (Yjs over the encrypted

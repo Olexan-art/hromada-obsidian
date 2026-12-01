@@ -1,7 +1,7 @@
 // The Obsidian plugin: start syncing a vault, connect another computer with a code, and keep the computers in step
 // while Obsidian is open. Obsidian's vault events become passes over just those paths (after ~2.5 s of quiet); a full
 // pass runs every minute as a safety net. The status bar says what is going on; a click opens a menu with the rest.
-import { hostname } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { FileSystemAdapter, Notice, Plugin, type TAbstractFile, TFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
 import { clearOwnLocks, copyWrittenHere, createVaultSync, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
@@ -34,8 +34,17 @@ export interface Saved {
   seen?: Record<string, { app?: string; at: number }>;
   /** Reachable from the internet through the router (UPnP / NAT-PMP); default on. */
   internet?: boolean;
+  /** This computer's public address the router does not tell (dynamic DNS, a forwarded port): "host:port". */
+  announce?: string;
   /** The other computers' names by their replica (principal), for the history when they are off. */
   names?: Record<string, string>;
+}
+
+/** This computer's addresses on its networks, in one string: it changes with the network (Wi-Fi, a hotspot, a cable). */
+function netSignature(): string {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) if (!a.internal && (a.family === "IPv4" || !a.address.startsWith("fe80"))) out.push(a.address);
+  return out.sort().join(",");
 }
 
 export default class HromadaSyncPlugin extends Plugin {
@@ -94,6 +103,14 @@ export default class HromadaSyncPlugin extends Plugin {
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
 
+  /** Asks the router again, tells the others, dials who is apart (hromada does it by itself within 30 s otherwise). */
+  reconnect(why: string) {
+    const sync = this.sync;
+    if (!sync || this.paused) return;
+    console.debug(`[hromada-sync] reconnecting now (${why})`);
+    void sync.mesh.reconnectNow().catch(() => undefined);
+  }
+
   endLive() {
     this.live?.close();
     this.live = undefined;
@@ -150,7 +167,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   opts(extra: Partial<VaultOptions> = {}): VaultOptions {
-    return { onError: this.onError, hold: (p: string) => this.live?.hub.held(p) ?? false, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...(this.saved.deviceName ? { name: this.saved.deviceName } : {}), ...(this.saved.internet === false ? { internet: false } : {}), ...extra };
+    return { onError: this.onError, hold: (p: string) => this.live?.hub.held(p) ?? false, app: this.manifest.version, ...(this.saved.relay ? { relay: this.saved.relay } : {}), ...(this.saved.deviceName ? { name: this.saved.deviceName } : {}), ...(this.saved.internet === false ? { internet: false } : {}), ...(this.saved.announce ? { announce: [this.saved.announce] } : {}), ...extra };
   }
 
   conflicts(): number {
@@ -218,6 +235,23 @@ export default class HromadaSyncPlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (f: TAbstractFile) => this.changed(f.path)));
     this.registerEvent(this.app.vault.on("rename", (f: TAbstractFile, old: string) => this.changed(f.path, old)));
     this.registerInterval(window.setInterval(() => this.showStatus(), 2000));
+    // back at once after a wake or a change of network (Wi-Fi to a hotspot, another office): the browser's "online",
+    // a different set of this computer's addresses, or a jump of the clock (the computer slept)
+    this.registerDomEvent(window, "online", () => this.reconnect("online"));
+    let lastNet = netSignature();
+    let lastTick = Date.now();
+    this.registerInterval(
+      window.setInterval(() => {
+        const now = Date.now();
+        const slept = now - lastTick > 30_000;
+        lastTick = now;
+        const net = netSignature();
+        if (net !== lastNet || slept) {
+          lastNet = net;
+          this.reconnect(slept ? "wake" : "network");
+        }
+      }, 5000),
+    );
     this.showStatus();
     this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync || this.saved.folderId ? undefined : this.welcome())));
   }

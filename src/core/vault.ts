@@ -131,6 +131,9 @@ export interface VaultOptions {
    * (UPnP or NAT-PMP), the computers tell each other where they can be reached, and an invitation carries the public
    * address. Off: only the local network (and a relay, if set). */
   internet?: boolean;
+  /** Addresses this computer can be reached at that its router does not tell - a dynamic DNS name with the port
+   * forwarded here ("office.example.org:41820"): told to the other computers, dialled while apart. */
+  announce?: string[];
   /** Notes the file sync leaves alone for now (a live session keeps them in step): asked on every pass. */
   hold?: (path: string) => boolean;
   onError?: (e: unknown) => void;
@@ -150,7 +153,7 @@ export interface OfferPreview {
  * 0.1 (a ping every 15 s) stays inside the 20 s too. Nothing on the wire changes.
  */
 export const TIMINGS = { pingMs: 5_000, silentMs: 20_000 };
-const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), node: { timings: TIMINGS }, ...(o.internet !== false ? { nat: { label: "Hromada Sync" } } : {}), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
+const meshOpts = (vault: string, o: VaultOptions) => ({ dir: meshDirOf(vault), node: { timings: TIMINGS }, ...(o.internet !== false ? { nat: { label: "Hromada Sync", ...(o.announce?.length ? { announce: o.announce } : {}) } } : {}), ...(o.name ? { name: o.name } : {}), ...(o.relay ? { relay: o.relay } : {}) });
 const linkOpts = (vault: string, o: VaultOptions) => ({ stateDir: stateOf(vault), every: o.every ?? 60_000, trashBurstMs: o.trashBurstMs ?? 60_000, ...(o.hold ? { hold: o.hold } : {}), ...(o.onError ? { onError: o.onError } : {}) });
 
 const stateOf = (vault: string) => join(vault, ...stateRel().split("/"));

@@ -117,6 +117,20 @@ export class HromadaSettingTab extends PluginSettingTab {
         }),
       );
     c.createEl("p", { cls: "setting-item-description hromada-reach", text: reachText });
+    let announce = p.saved.announce ?? "";
+    new Setting(c)
+      .setName(L("Публічна адреса (необов'язково)", "Public address (optional)"))
+      .setDesc(L("Якщо провайдер щодня змінює вашу адресу, а на роутері налаштовано динамічний DNS і переслано порт: ім'я й порт, наприклад office.duckdns.org:41820. Ваші інші комп'ютери набиратимуть і його.", "If your provider changes your address daily and the router has dynamic DNS with the port forwarded: the name and the port, such as office.duckdns.org:41820. Your other computers dial it too."))
+      .addText((t) => t.setPlaceholder("office.example.org:41820").setValue(announce).onChange((v) => (announce = v.trim())))
+      .addButton((b) =>
+        b.setButtonText(L("Зберегти", "Save")).onClick(async () => {
+          if (announce && !parseHost(announce)) return void new Notice(L("Потрібно ім'я:порт, наприклад office.example.org:41820", "A name:port is needed, such as office.example.org:41820"));
+          p.saved.announce = announce || undefined;
+          await p.save();
+          await p.applyRelay(p.saved.relay);
+          new Notice(L("Збережено", "Saved"));
+        }),
+      );
 
     // the user's own relay, for computers that cannot reach each other on one network
     new Setting(c).setHeading().setName(L("Запасний шлях: свій relay", "A fallback: your own relay"));

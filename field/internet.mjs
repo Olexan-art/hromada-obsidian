@@ -45,7 +45,7 @@ async function check(name, fn) {
   }
 }
 
-const NETS = { inet: ["hf-inet", "11.22.33.0/24"], a: ["hf-home-a", "192.168.10.0/24"], b: ["hf-home-b", "192.168.20.0/24"], ca: ["hf-ctl-ia", ""], cb: ["hf-ctl-ib", ""] };
+const NETS = { inet: ["hf-inet", "11.22.33.0/24"], a: ["hf-home-a", "192.168.10.0/24"], b: ["hf-home-b", "192.168.20.0/24"], c: ["hf-cafe-c", "192.168.30.0/24"], ca: ["hf-ctl-ia", ""], cb: ["hf-ctl-ib", ""] };
 /**
  * Docker Desktop filters bridged traffic through the host's iptables (bridge-nf-call-iptables), and its connection
  * tracking drops a packet a router container has rewritten (DNAT) on its way into the home network - no real network
@@ -54,7 +54,7 @@ const NETS = { inet: ["hf-inet", "11.22.33.0/24"], a: ["hf-home-a", "192.168.10.
 const bridgeFilter = (on) => quiet("run", "--rm", "--net=host", "--privileged", "debian:bookworm-slim", "sh", "-c", `echo ${on ? 1 : 0} > /proc/sys/net/bridge/bridge-nf-call-iptables`);
 
 function cleanup() {
-  for (const c of ["hf-router-a", "hf-router-b", "hf-i-desktop", "hf-i-laptop"]) quiet("rm", "-f", c);
+  for (const c of ["hf-router-a", "hf-router-b", "hf-router-c", "hf-i-desktop", "hf-i-laptop"]) quiet("rm", "-f", c);
   for (const [n] of Object.values(NETS)) quiet("network", "rm", n);
 }
 function seed(name, notes) {
@@ -74,12 +74,15 @@ function stage() {
   // home networks: ordinary ones (an --internal network drops whatever is routed out of it); the way out is the router
   docker("network", "create", "--subnet", NETS.a[1], NETS.a[0]);
   docker("network", "create", "--subnet", NETS.b[1], NETS.b[0]);
+  // a café the Laptop moves to later: another router, no UPnP
+  docker("network", "create", "--subnet", NETS.c[1], NETS.c[0]);
   docker("network", "create", NETS.ca[0]);
   docker("network", "create", NETS.cb[0]);
   // the routers: a home side and an internet side; A forwards on request (UPnP / NAT-PMP), B never (unless both off)
   for (const [name, home, net, ip, inetIp, on] of [
     ["hf-router-a", NETS.a[0], "192.168.10", "192.168.10.2", "11.22.33.10", upnp ? "1" : "0"],
     ["hf-router-b", NETS.b[0], "192.168.20", "192.168.20.2", "11.22.33.20", "0"],
+    ["hf-router-c", NETS.c[0], "192.168.30", "192.168.30.2", "11.22.33.30", "0"],
   ]) {
     docker("create", "--name", name, "--cap-add", "NET_ADMIN", "--sysctl", "net.ipv4.ip_forward=1", "--network", home, "--ip", ip, "-e", `HOME_NET=${net}`, "-e", "INET_NET=11.22.33", "-e", `UPNP=${on}`, ROUTER);
     docker("network", "connect", "--ip", inetIp, NETS.inet[0], name);
@@ -174,6 +177,21 @@ try {
       await inWin(D, `await app.vault.modify(app.vault.getAbstractFileByPath("From the train.md"), "and an answer from home A${NL}");`);
       await inWin(L, `await wait("the Desktop's answer", async () => (await read("From the train.md"))?.includes("home A"), 60000);`);
       return `Laptop→Desktop ${there.toFixed(1)} s, Desktop→Laptop ${((Date.now() - t1) / 1000).toFixed(1)} s`;
+    });
+
+    await check("the Laptop moves to a café (another network, another router): back in seconds", async () => {
+      // the Laptop leaves home B and joins the café's network, as a laptop does when its lid opens elsewhere
+      docker("network", "disconnect", NETS.b[0], "hf-i-laptop");
+      docker("network", "connect", "--ip", "192.168.30.5", NETS.c[0], "hf-i-laptop");
+      docker("exec", "-u", "root", "hf-i-laptop", "ip", "route", "replace", "default", "via", "192.168.30.2");
+      // Docker may turn its bridge filter on again when it connects a container: off again (see bridgeFilter)
+      bridgeFilter(false);
+      const t0 = Date.now();
+      await inWin(L, `await app.vault.create("From the cafe.md", "written in the café${NL}");`);
+      await inWin(D, `await wait("the note from the café", async () => (await read("From the cafe.md"))?.includes("café"), 90000);`);
+      const s = (Date.now() - t0) / 1000;
+      if (s > 15) throw new Error(`back only after ${s.toFixed(1)} s (want under 15 s)`);
+      return `a note written right after the move reached the Desktop in ${s.toFixed(1)} s`;
     });
 
     await check("after a restart the Laptop finds the Desktop again by itself", async () => {
