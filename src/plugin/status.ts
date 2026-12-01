@@ -147,18 +147,22 @@ export function openMenu(evt: MouseEvent, h: StatusHost): void {
   }
   if (h.paused) m.addItem((i) => i.setTitle(L("Продовжити синхронізацію", "Resume sync")).setIcon("play").onClick(() => void h.unpause()));
   if (h.sync?.role === "owner") m.addItem((i) => i.setTitle(L("Підключити ще один комп'ютер — показати код", "Connect one more computer — show a code")).setIcon("plus").onClick(() => h.invite()));
+  // the personal sync's own items: not on a computer that has shared folders only
   const n = h.conflicts();
-  m.addItem((i) =>
-    i
-      .setTitle(n ? L(`Конфлікти (${n}) і кошик — вирішити, яку версію залишити`, `Conflicts (${n}) and the trash — choose which version stays`) : L("Кошик синхронізації — попередні версії за 30 днів", "Sync trash — previous versions for 30 days"))
-      .setIcon(n ? "alert-triangle" : "trash-2")
-      .onClick(() => h.openConflicts()),
-  );
+  if (h.sync)
+    m.addItem((i) =>
+      i
+        .setTitle(n ? L(`Конфлікти (${n}) і кошик — вирішити, яку версію залишити`, `Conflicts (${n}) and the trash — choose which version stays`) : L("Кошик синхронізації — попередні версії за 30 днів", "Sync trash — previous versions for 30 days"))
+        .setIcon(n ? "alert-triangle" : "trash-2")
+        .onClick(() => h.openConflicts()),
+    );
   if (h.sync && h.app.workspace.getActiveFile() && !h.inShared?.(h.app.workspace.getActiveFile()!.path)) m.addItem((i) => i.setTitle(L("Історія цієї нотатки — хто, що і коли змінив", "History of this note — who changed what, and when")).setIcon("history").onClick(() => h.history()));
   h.spaces?.menu(m);
   m.addSeparator();
   m.addItem((i) => i.setTitle(L("Останні події й налаштування…", "Recent events and settings…")).setIcon("settings").onClick(() => h.openSettings()));
-  m.addSeparator();
-  m.addItem((i) => i.setTitle(L("Від'єднати цей комп'ютер… (нотатки лишаються)", "Unlink this computer… (the notes stay)")).setIcon("unlink").onClick(() => void h.unlink()));
+  if (h.sync) {
+    m.addSeparator();
+    m.addItem((i) => i.setTitle(L("Від'єднати цей комп'ютер… (нотатки лишаються)", "Unlink this computer… (the notes stay)")).setIcon("unlink").onClick(() => void h.unlink()));
+  }
   m.showAtMouseEvent(evt);
 }

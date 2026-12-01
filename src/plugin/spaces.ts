@@ -126,7 +126,7 @@ export class SharedSpaces {
   }
   /** A pass over every shared folder now. */
   async passAll(): Promise<void> {
-    await Promise.all(this.spaces.map((s) => s.link.syncNow().catch(this.host.onError)));
+    await Promise.all(this.spaces.map((s) => s.link.syncNow().catch((e) => this.error(e, s.record.id))));
   }
 
   /** The shared folder a vault path is in (its folder, or a note in it). */
@@ -153,7 +153,7 @@ export class SharedSpaces {
       window.setTimeout(() => {
         const paths = [...set];
         this.pending.delete(id);
-        void s.link.syncNow({ paths }).catch(this.host.onError);
+        void s.link.syncNow({ paths }).catch((e) => this.error(e, id));
       }, 2500),
     );
     return true;
