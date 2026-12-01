@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import * as timers from "node:timers";
 import { createMesh, joinMesh, type EnrollRequest, type Mesh } from "hromada/mesh";
 import { RIGHTS, SyncError, SyncFolder, accept, normalizePath, onOffer, syncFolder, type SyncLink } from "@hromada/sync";
@@ -29,6 +29,11 @@ export interface SpaceMember {
   until?: number;
   /** When the owner let it in. */
   since: number;
+  /** Its replica of the folder (hex), once it said hello: the folder's rights are given to it - kept, so a change made
+   * while the member is away (after a restart here) still reaches the folder's ACL. */
+  replica?: string;
+  /** The role and time last given to that replica ("editor:<until>"): a change not given yet is given when it can be. */
+  applied?: string;
 }
 
 /** One space as this computer keeps it. */
@@ -84,7 +89,23 @@ function isRecord(r: unknown): r is SpaceRecord {
 
 async function writeSpaces(vault: string, f: SpacesFile): Promise<void> {
   await mkdir(dataDir(vault), { recursive: true });
-  await writeFile(spacesFile(vault), JSON.stringify(f, null, 2));
+  // whole or not at all: a crash mid-write never leaves half a list
+  const file = spacesFile(vault), tmp = file + ".tmp";
+  await writeFile(tmp, JSON.stringify(f, null, 2));
+  await rename(tmp, file);
+}
+
+/** Changes to the list, one at a time per vault (two guests let in at once, a timer's write): read, change, write. */
+const queues = new Map<string, Promise<unknown>>();
+function mutate<T>(vault: string, fn: (f: SpacesFile) => T | Promise<T>): Promise<T> {
+  const run = (queues.get(vault) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+    const f = await readSpaces(vault);
+    const r = await fn(f);
+    await writeSpaces(vault, f);
+    return r;
+  });
+  queues.set(vault, run.catch(() => undefined));
+  return run;
 }
 
 /** The personal sync leaves the spaces' folders alone: a managed block of the local ignore list (kept as it is
@@ -101,8 +122,13 @@ export async function writePersonalIgnore(vault: string, paths: string[]): Promi
   const block = paths.length ? [BEGIN, ...paths.map((p) => `/${p}/`), END].join("\n") : "";
   const next = [kept, block].filter(Boolean).join("\n") + "\n";
   if (next === before) return;
-  if (!existsSync(join(file, ".."))) return; // the personal sync is not set up here: nothing to tell it
+  // written even before the personal sync is set up here: it finds the list when it starts
+  await mkdir(join(file, ".."), { recursive: true });
   await writeFile(file, next);
+}
+/** The personal sync's ignore list made to match the spaces (call when it starts, too). */
+export async function syncPersonalIgnore(vault: string): Promise<void> {
+  await writePersonalIgnore(vault, (await readSpaces(vault)).spaces.map((x) => x.path));
 }
 
 /** Where a new space may go: a plain folder of the vault, not the vault itself, not in Obsidian's own folder, not in
@@ -110,9 +136,13 @@ export async function writePersonalIgnore(vault: string, paths: string[]): Promi
 export function checkSpacePath(path: string, taken: readonly string[], configDir: string): string {
   const p = normalizePath(path.replace(/\/+$/, ""));
   if (!p) throw new SyncError("bad_path", "a folder inside the vault (not the vault itself)");
-  const seg = p.split("/");
-  if (seg[0] === configDir || seg.some((s) => s.startsWith(".hromada") || s === ".trash")) throw new SyncError("bad_path", "not in Obsidian's or Hromada's own folders");
-  for (const t of taken) if (p === t || p.startsWith(t + "/") || t.startsWith(p + "/")) throw new SyncError("bad_path", `inside or around the shared folder ${t}`);
+  // compared without case: Windows and macOS take ".OBSIDIAN" and "shared/team" for the same folders
+  const low = p.toLowerCase(), seg = low.split("/");
+  if (seg[0] === configDir.toLowerCase() || seg.some((x) => x.startsWith(".hromada") || x === ".trash")) throw new SyncError("bad_path", "not in Obsidian's or Hromada's own folders");
+  for (const t of taken) {
+    const tl = t.toLowerCase();
+    if (low === tl || low.startsWith(tl + "/") || tl.startsWith(low + "/")) throw new SyncError("bad_path", `inside or around the shared folder ${t}`);
+  }
   return p;
 }
 
@@ -176,6 +206,7 @@ const linkOptions = (vault: string, id: string, o: SpaceOptions) => ({
 });
 const modeOf = (role: "editor" | "reader") => (role === "editor" ? "both" : "receive") as "both" | "receive";
 const rightsOf = (role: "editor" | "reader") => (role === "editor" ? RIGHTS.read | RIGHTS.write : RIGHTS.read);
+const grantKey = (m: SpaceMember) => `${m.role}:${m.until ?? ""}`;
 
 /** A space at work: the owner offers the folder to the members it let in, with their role and time. */
 class RunningSpace implements Space {
@@ -188,15 +219,20 @@ class RunningSpace implements Space {
     private o: SpaceOptions,
   ) {
     if (record.role === "owner") this.offerToMembers();
+    else this.followRights();
   }
 
-  /** Owner: each member it let in is offered the folder in its role (once its device is online). */
+  /**
+   * Owner: each member it let in is offered the folder in its role (once its device is online); once its replica is
+   * known, that replica is kept in the record, and a role or time changed since the rights were last given (while it
+   * was away, before its first hello) is given to the folder's ACL.
+   */
   private offerToMembers(): void {
-    const offered = new Set<string>();
+    const offered = new Set<string>(), giving = new Set<string>();
     const look = () => {
       for (const m of this.mesh.members()) {
         let rec = this.record.members?.[m.dev];
-        if (!rec || offered.has(m.dev) || this.link.allowed(m.dev)) continue;
+        if (!rec) continue;
         // the invitation's end, as the mesh recorded it when the device was let in
         if (rec.until === undefined) {
           let until: number | undefined;
@@ -205,16 +241,35 @@ class RunningSpace implements Space {
           } catch {
             until = undefined;
           }
-          if (until) {
-            rec = { ...rec, until };
-            void remember(this.vault, this.record, m.dev, rec).catch((e) => this.o.onError?.(e));
-          }
+          if (until) rec = { ...rec, until };
         }
-        offered.add(m.dev);
-        this.link.share(m.dev, { mode: modeOf(rec.role), label: this.record.label, ...(rec.until ? { until: rec.until } : {}) }).catch((e) => {
-          offered.delete(m.dev);
-          this.o.onError?.(e);
-        });
+        const replica = this.link.replicaOf(m.dev);
+        if (replica && rec.replica !== replica) rec = { ...rec, replica };
+        if (rec !== this.record.members?.[m.dev]) void remember(this.vault, this.record, m.dev, rec).catch((e) => this.o.onError?.(e));
+        const want = grantKey(rec);
+        if (!this.link.allowed(m.dev)) {
+          if (offered.has(m.dev)) continue;
+          offered.add(m.dev);
+          const r = rec;
+          // the rights the offer carries are given when its replica says hello: recorded as given
+          this.link
+            .share(m.dev, { mode: modeOf(r.role), label: this.record.label, ...(r.until ? { until: r.until } : {}) })
+            .then(() => remember(this.vault, this.record, m.dev, { ...(this.record.members?.[m.dev] ?? r), applied: want }))
+            .catch((e) => {
+              offered.delete(m.dev);
+              this.o.onError?.(e);
+            });
+          continue;
+        }
+        if (replica && rec.applied !== want && !giving.has(m.dev)) {
+          giving.add(m.dev);
+          const r = rec;
+          this.link.folder
+            .grant(replica, rightsOf(r.role), r.until)
+            .then(() => remember(this.vault, this.record, m.dev, { ...(this.record.members?.[m.dev] ?? r), applied: want }))
+            .catch((e) => this.o.onError?.(e))
+            .finally(() => giving.delete(m.dev));
+        }
       }
     };
     this.stops.push(this.mesh.onMembers(look));
@@ -222,6 +277,37 @@ class RunningSpace implements Space {
     t.unref?.();
     this.stops.push(() => timers.clearInterval(t));
     look();
+  }
+
+  /**
+   * A member: its mode and its role follow the rights the folder gives its replica now - a reader made an editor writes
+   * (mode both), an editor made a reader keeps its local changes to itself (mode receive), after a restart too.
+   */
+  private followRights(): void {
+    const look = () => {
+      let w = false;
+      try {
+        const r = this.link.folder.replica;
+        // not before the folder's rights reached this replica (just joined): it would look like a reader for a moment
+        if (!r.mayRead(r.principal)) return;
+        w = r.canWrite();
+      } catch {
+        return;
+      }
+      const mode = w ? "both" : "receive", role: SpaceRole = w ? "editor" : "reader";
+      if (this.link.folder.mode !== mode) this.link.folder.setMode(mode);
+      if (this.record.role !== role) {
+        this.record.role = role;
+        void mutate(this.vault, (f) => {
+          f.spaces = f.spaces.map((x) => (x.id === this.record.id ? { ...x, role } : x));
+        }).catch((e) => this.o.onError?.(e));
+        this.o.onChange?.();
+      }
+    };
+    look();
+    const t = timers.setInterval(look, 2000);
+    t.unref?.();
+    this.stops.push(() => timers.clearInterval(t));
   }
 
   people() {
@@ -250,9 +336,9 @@ class RunningSpace implements Space {
 /** Owner: records a member it let in, and saves the list. */
 async function remember(vault: string, record: SpaceRecord, dev: string, m: SpaceMember): Promise<void> {
   record.members = { ...record.members, [dev]: m };
-  const f = await readSpaces(vault);
-  f.spaces = f.spaces.map((s) => (s.id === record.id ? { ...s, members: record.members } : s));
-  await writeSpaces(vault, f);
+  await mutate(vault, (f) => {
+    f.spaces = f.spaces.map((x) => (x.id === record.id ? { ...x, members: { ...x.members, [dev]: m } } : x));
+  });
 }
 
 /** The owner's answer to a device asking to join: asked of the person (approve); a yes records it with the invitation's
@@ -294,17 +380,30 @@ export async function createSpace(vault: string, configDir: string, path: string
     throw e;
   }
   const record: SpaceRecord = { id, path: rel, label: label.slice(0, 120) || rel, role: "owner", members: {} };
-  list.spaces.push(record);
-  await writeSpaces(vault, list);
-  await writePersonalIgnore(vault, list.spaces.map((x) => x.path));
   ref.record = record;
+  let link: SyncLink;
   try {
-    const link = await syncFolder(mesh, { path: abs, id, ...linkOptions(vault, id, o) });
-    return new RunningSpace(vault, record, mesh, link, o);
+    link = await syncFolder(mesh, { path: abs, id, ...linkOptions(vault, id, o) });
   } catch (e) {
     await mesh.stop();
+    await rm(spaceDir(vault, id), { recursive: true, force: true }).catch(() => undefined);
     throw e;
   }
+  // only a space that works goes into the list (checked again there: another one may have been made meanwhile)
+  try {
+    await mutate(vault, (f) => {
+      if (f.spaces.length >= MAX_SPACES) throw new SyncError("too_many", `at most ${MAX_SPACES} shared folders for now`);
+      checkSpacePath(rel, f.spaces.map((x) => x.path), configDir);
+      f.spaces.push(record);
+    });
+  } catch (e) {
+    await link.close();
+    await mesh.stop();
+    await rm(spaceDir(vault, id), { recursive: true, force: true }).catch(() => undefined);
+    throw e;
+  }
+  await syncPersonalIgnore(vault);
+  return new RunningSpace(vault, record, mesh, link, o);
 }
 
 /** Owner: an invitation code for one device, in a role, until a time (optional). One use, 10 minutes. */
@@ -314,37 +413,49 @@ export function inviteToSpace(space: Space, role: "editor" | "reader", until?: n
   return encodeSpaceCode({ invite, folder: space.record.id, label: space.record.label, role });
 }
 
-/** Owner: a member's role changes (now: the folder's rights; an editor made a reader cannot write from this moment). */
+/** Owner: gives a member's role and time to the folder's ACL now if its replica is known (online, or kept from an
+ * earlier hello); else the offer waiting for its hello carries them. Either way the record says what was asked. */
+async function giveRights(vault: string, space: Space, dev: string, m: SpaceMember): Promise<void> {
+  const replica = space.link.replicaOf(dev) ?? m.replica;
+  if (replica) {
+    await space.link.folder.grant(replica, rightsOf(m.role), m.until);
+    await remember(vault, space.record, dev, { ...m, replica, applied: grantKey(m) });
+    return;
+  }
+  // never said hello: the waiting offer is changed (share keeps it even when the device is away)
+  await space.link.share(dev, { mode: modeOf(m.role), label: space.record.label, ...(m.until ? { until: m.until } : {}) }).catch(() => undefined);
+  await remember(vault, space.record, dev, { ...m, applied: grantKey(m) });
+}
+
+/** Owner: a member's role changes (an editor made a reader cannot write from this moment - on every replica once the
+ * ACL record reaches it; the owner's own replica and LIVE at once). */
 export async function setRole(vault: string, space: Space, dev: string, role: "editor" | "reader"): Promise<void> {
   const m = space.record.members?.[dev];
   if (space.record.role !== "owner" || !m) throw new SyncError("not_member", "not a member of this shared folder");
-  const replica = space.link.replicaOf(dev);
-  if (replica) await space.link.folder.grant(replica, rightsOf(role), m.until);
-  await remember(vault, space.record, dev, { ...m, role });
+  await giveRights(vault, space, dev, { ...m, role });
 }
 
 /** Owner: a member's access ends at another time (later or sooner): the folder's rights and the mesh credential. */
 export async function setUntil(vault: string, space: Space, dev: string, until: number): Promise<void> {
   const m = space.record.members?.[dev];
   if (space.record.role !== "owner" || !m) throw new SyncError("not_member", "not a member of this shared folder");
-  const replica = space.link.replicaOf(dev);
-  if (replica) await space.link.folder.grant(replica, rightsOf(m.role), until);
   await space.mesh.renew(dev, until);
-  await remember(vault, space.record, dev, { ...m, until });
+  await giveRights(vault, space, dev, { ...m, until });
 }
 
-/** Owner: takes a member's access back - from the folder and from the mesh, at once. */
+/** Owner: takes a member's access back - from the folder (its replica, if it ever said hello: also when it is away) and
+ * from the mesh, at once. */
 export async function removeMember(vault: string, space: Space, dev: string): Promise<void> {
   if (space.record.role !== "owner") throw new SyncError("not_owner", "only the owner takes access back");
-  const replica = space.link.replicaOf(dev);
+  const replica = space.link.replicaOf(dev) ?? space.record.members?.[dev]?.replica;
   if (replica) await space.link.folder.grant(replica, 0);
   await space.mesh.revoke(dev).catch(() => undefined);
   const members = { ...space.record.members };
   delete members[dev];
   space.record.members = members;
-  const f = await readSpaces(vault);
-  f.spaces = f.spaces.map((s) => (s.id === space.record.id ? { ...s, members } : s));
-  await writeSpaces(vault, f);
+  await mutate(vault, (f) => {
+    f.spaces = f.spaces.map((x) => (x.id === space.record.id ? { ...x, members } : x));
+  });
 }
 
 // ---------- the guest's side ----------
@@ -376,9 +487,16 @@ export async function joinSpace(vault: string, configDir: string, code: string, 
       });
     });
     const record: SpaceRecord = { id: x.folder, path: rel, label: x.label, role: link.folder.mode === "receive" ? "reader" : "editor" };
-    list.spaces.push(record);
-    await writeSpaces(vault, list);
-    await writePersonalIgnore(vault, list.spaces.map((s) => s.path));
+    try {
+      await mutate(vault, (f) => {
+        if (f.spaces.some((y) => y.id === x.folder)) throw new SyncError("already", "this shared folder is set up here already");
+        f.spaces.push(record);
+      });
+    } catch (e) {
+      await link.close();
+      throw e;
+    }
+    await syncPersonalIgnore(vault);
     return new RunningSpace(vault, record, mesh, link, o);
   } catch (e) {
     await mesh.stop();
@@ -393,7 +511,8 @@ async function openOne(vault: string, record: SpaceRecord, o: SpaceOptions, ref:
   ref.record = record;
   const mesh = await createMesh({ ...meshOptions(vault, record.id, o), ...(record.role === "owner" ? { onEnroll: enrollHook(vault, ref, o) } : {}) });
   try {
-    const link = await syncFolder(mesh, { path: join(vault, ...record.path.split("/")), id: record.id, ...linkOptions(vault, record.id, o) });
+    const mode = record.role === "reader" ? { mode: "receive" as const } : {};
+    const link = await syncFolder(mesh, { path: join(vault, ...record.path.split("/")), id: record.id, ...linkOptions(vault, record.id, o), ...mode });
     return new RunningSpace(vault, record, mesh, link, o);
   } catch (e) {
     await mesh.stop();
@@ -418,8 +537,8 @@ export async function openSpaces(vault: string, o: SpaceOptions = {}): Promise<S
 export async function leaveSpace(vault: string, space: Space): Promise<void> {
   await space.close().catch(() => undefined);
   await rm(spaceDir(vault, space.record.id), { recursive: true, force: true });
-  const f = await readSpaces(vault);
-  f.spaces = f.spaces.filter((s) => s.id !== space.record.id);
-  await writeSpaces(vault, f);
-  await writePersonalIgnore(vault, f.spaces.map((s) => s.path));
+  await mutate(vault, (f) => {
+    f.spaces = f.spaces.filter((x) => x.id !== space.record.id);
+  });
+  await syncPersonalIgnore(vault);
 }

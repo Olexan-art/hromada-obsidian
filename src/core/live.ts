@@ -41,6 +41,9 @@ export interface LiveSession {
   origin: string;
   /** 0.3.0: this computer may not write the folder: the editor is read-only, and nothing typed here is sent. */
   readOnly: boolean;
+  /** 0.3.0: computers dropped from this session (an edit they may not make, a flood): nothing more is taken from them in
+   * it, and they are not let back in. */
+  kicked: Set<string>;
 }
 
 export interface LiveOptions {
@@ -70,7 +73,7 @@ const MAX_AW = B64(4 * 1024);
 const MAX_UP = B64(1024 * 1024);
 const MAX_STATE = 64 * 1024 * 1024;
 /** 0.3.0: per computer and second: cursors past this are dropped; edits past this drop the computer from the session. */
-const RATE = { aw: 20, up: 60 };
+const RATE = { aw: 20, up: 60, state: 5 };
 
 /** 0.3.0: a note's path as the folder holds it - relative, no "..", no sync names; anything else is not taken. */
 export function plainPath(p: string): boolean {
@@ -123,7 +126,7 @@ export class LiveHub {
   private timer: ReturnType<typeof timers.setInterval>;
   private closed = false;
   /** 0.3.0: messages per computer in the current second, by kind. */
-  private counts = new Map<string, { at: number; aw: number; up: number }>();
+  private counts = new Map<string, { at: number; aw: number; up: number; state: number }>();
 
   constructor(
     private mesh: Mesh,
@@ -161,11 +164,11 @@ export class LiveHub {
     return this.link.folder.limits.maxFileBytes ?? MAX_STATE;
   }
   /** Counts a message of a computer; false when it is over this second's allowance. */
-  private within(dev: string, k: "aw" | "up"): boolean {
+  private within(dev: string, k: "aw" | "up" | "state"): boolean {
     const now = Date.now();
     let c = this.counts.get(dev);
     if (!c || now - c.at >= 1000) {
-      c = { at: now, aw: 0, up: 0 };
+      c = { at: now, aw: 0, up: 0, state: 0 };
       this.counts.set(dev, c);
     }
     c[k]++;
@@ -226,6 +229,16 @@ export class LiveHub {
     // 0.3.0: what a computer gone said it had open, and its counters, go with it
     for (const d of [...this.theirs.keys()]) if (!online.has(d)) this.theirs.delete(d);
     for (const d of [...this.counts.keys()]) if (!online.has(d)) this.counts.delete(d);
+    this.ownRightsChanged();
+  }
+
+  /** 0.3.0: this computer's right to write changed (made a reader, or an editor): its sessions end and start again,
+   * read-only or not as it now is (the editor is bound anew). */
+  private ownRightsChanged(): void {
+    const ro = !this.writesHere();
+    const stale = [...this.sessions.values()].filter((x) => x.readOnly !== ro).map((x) => x.path);
+    for (const p of stale) this.end(p, true);
+    for (const p of stale) this.consider(p);
   }
 
   private receive(dev: string, m: Msg): void {
@@ -244,6 +257,15 @@ export class LiveHub {
         this.send(dev, { k: "end", p: m.p, o: m.o });
         return;
       }
+      // a few a second at most, and nothing decoded that would be dropped anyway: the same session, one of a higher
+      // origin than the one here, a note not open here, a computer dropped from this note's session
+      if (!this.within(dev, "state")) return;
+      const now = this.sessions.get(m.p);
+      if (now && (now.origin === m.o || m.o > now.origin || now.kicked.has(dev))) return;
+      if (!now && this.o.text(m.p) === undefined) {
+        this.send(dev, { k: "end", p: m.p, o: m.o });
+        return;
+      }
       this.join(dev, m.p, unb64(m.d), m.w ?? [], m.o);
       return;
     }
@@ -254,9 +276,12 @@ export class LiveHub {
     }
     // an edit or a cursor of another session of this note (started at once elsewhere): never mixed in
     if (!s || m.o !== s.origin) return;
+    // 0.3.0: a computer dropped from this session stays out of it
+    if (s.kicked.has(dev)) return;
     // 0.3.0: an edit from a computer that may not write the folder (now): it is dropped from the session at once; so is
     // one that floods it. Cursors over the allowance are only dropped.
     if (m.k === "up" && (!this.writer(dev) || !this.within(dev, "up"))) {
+      s.kicked.add(dev);
       if (s.peers.has(dev)) this.leave(s, dev);
       this.send(dev, { k: "end", p: s.path, o: s.origin });
       return;
@@ -289,7 +314,7 @@ export class LiveHub {
       // a computer that opened the note with the session's current text joins it
       const h = textHash(s.text.toString());
       for (const [dev, notes] of this.theirs) {
-        if (!online.has(dev) || s.peers.has(dev) || notes.get(path) !== h) continue;
+        if (!online.has(dev) || s.peers.has(dev) || s.kicked.has(dev) || notes.get(path) !== h) continue;
         const others = [...s.peers];
         s.peers.add(dev);
         this.send(dev, { k: "state", p: path, o: s.origin, d: b64(Y.encodeStateAsUpdate(s.doc)), w: others });
@@ -354,11 +379,16 @@ export class LiveHub {
   private start(path: string, doc: Y.Doc, peers: string[], origin: string): LiveSession {
     const awareness = new Awareness(doc);
     awareness.setLocalStateField("user", { name: this.o.user.name, color: this.o.user.color, colorLight: `${this.o.user.color}33` });
-    const s: LiveSession = { path, doc, text: doc.getText("note"), awareness, peers: new Set(peers), origin, readOnly: !this.writesHere() };
+    const s: LiveSession = { path, doc, text: doc.getText("note"), awareness, peers: new Set(peers), origin, readOnly: !this.writesHere(), kicked: new Set() };
     doc.on("update", (u: Uint8Array, from: unknown) => {
       if (from === REMOTE) return;
       // 0.3.0: nothing typed on a computer that may not write goes out (the others would drop it anyway)
-      if (s.readOnly || !this.writesHere()) return;
+      if (s.readOnly) return;
+      if (!this.writesHere()) {
+        // made a reader mid-session: not sent; the session starts again read-only
+        timers.setTimeout(() => this.ownRightsChanged(), 0);
+        return;
+      }
       for (const d of s.peers) this.send(d, { k: "up", p: path, o: origin, d: b64(u) });
     });
     awareness.on("update", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, from: unknown) => {

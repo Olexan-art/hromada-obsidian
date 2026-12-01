@@ -156,3 +156,62 @@ test("where a space may go, how many, codes, and a list written by a newer versi
   await fsp.writeFile(spacesFile(v), JSON.stringify({ schemaVersion: 2, spaces: [] }));
   await assert.rejects(readSpaces(v), (e: { code?: string }) => e.code === "newer_schema");
 });
+
+test("audit: a role changed or a member taken out while it is away, after the owner restarted, still reaches the ACL", async (t) => {
+  const w = await team(t);
+  const editor = await joinSpace(w.ve, ".obsidian", inviteToSpace(w.owner, "editor"), "Team", { ...base, name: "editor" });
+  await until("its replica recorded", () => !!w.owner.record.members?.[editor.mesh.dev]?.replica);
+  const dev = editor.mesh.dev, replica = w.owner.record.members![dev]!.replica!;
+  await editor.close(); // away
+  await w.owner.close(); // the owner restarts: nothing in memory knows the replica now
+  w.spaces.length = 0;
+  const [owner] = await openSpaces(w.vo, { ...base, approve: async () => true });
+  w.spaces.push(owner!);
+  assert.equal(owner!.link.replicaOf(dev), undefined, "not said hello since the restart");
+  await setRole(w.vo, owner!, dev, "reader");
+  assert.equal(owner!.link.folder.replica.mayWrite(replica), false, "the ACL says reader at once");
+  assert.equal((await readSpaces(w.vo)).spaces[0]!.members![dev]!.role, "reader");
+  // back: it follows its rights (mode receive), and its new note is not taken
+  const [back] = await openSpaces(w.ve, base);
+  w.spaces.push(back!);
+  await until("it knows it is a reader", async () => { await sync(owner!, back!); return back!.record.role === "reader" && back!.link.folder.mode === "receive"; });
+  await fsp.writeFile(join(w.ve, "Team", "x.md"), "x");
+  await sync(back!);
+  await new Promise((r) => setTimeout(r, 800));
+  await sync(owner!);
+  assert.ok(!existsSync(join(w.vo, "Shared", "Team", "x.md")));
+  await back!.close();
+  w.spaces.pop();
+  await removeMember(w.vo, owner!, dev);
+  assert.equal(owner!.link.folder.replica.mayRead(replica), false, "taken out of the ACL while away");
+});
+
+test("audit: a reader made an editor writes (mode follows), and keeps its mode after a restart", async (t) => {
+  const w = await team(t);
+  const reader = await joinSpace(w.vr, ".obsidian", inviteToSpace(w.owner, "reader"), "Team", { ...base, name: "reader" });
+  w.spaces.push(reader);
+  await until("known", async () => { await sync(w.owner, reader); return w.owner.link.canRead(reader.mesh.dev) && reader.link.folder.mode === "receive"; });
+  await reader.close();
+  w.spaces.pop();
+  const [again] = await openSpaces(w.vr, base);
+  w.spaces.push(again!);
+  assert.equal(again!.link.folder.mode, "receive", "a reader opens in receive mode after a restart");
+  await setRole(w.vo, w.owner, again!.mesh.dev, "editor");
+  await until("it follows: an editor now", async () => { await sync(w.owner, again!); return again!.record.role === "editor" && again!.link.folder.mode === "both"; });
+  await fsp.writeFile(join(w.vr, "Team", "promoted.md"), "now I write");
+  await until("its note at the owner", async () => { await sync(again!, w.owner); return (await read(join(w.vo, "Shared", "Team", "promoted.md"))) === "now I write"; });
+});
+
+test("audit: two spaces made at once both stay in the list; case does not make a second folder in the same place", async (t) => {
+  const v = await vault();
+  const made = await Promise.all([createSpace(v, ".obsidian", "A", "A", base), createSpace(v, ".obsidian", "B", "B", base)]);
+  t.after(async () => { for (const s of made) await s.close().catch(() => {}); });
+  assert.deepEqual((await readSpaces(v)).spaces.map((s) => s.path).sort(), ["A", "B"]);
+  assert.throws(() => checkSpacePath("a/x", ["A"], ".obsidian"), /inside or around/);
+  assert.throws(() => checkSpacePath(".OBSIDIAN/x", [], ".obsidian"), /own folders/);
+  // the personal ignore list is there even if the personal sync is set up later
+  const bare = await tmp();
+  const s = await createSpace(bare, ".obsidian", "C", "C", base);
+  made.push(s);
+  assert.match((await read(join(bare, ".obsidian", "plugins", "hromada-sync", "data", "state", "ignore.local"))) ?? "", /\/C\//);
+});

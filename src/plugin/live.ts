@@ -41,7 +41,11 @@ export class LiveEditors {
     /** 0.3.0: where the folder lies in the vault ("" for the whole vault, "Shared/Team/" for a shared folder): the
      * session's paths are the folder's own. */
     private prefix = "",
+    /** 0.3.0: notes this binding leaves alone (the personal vault leaves the shared folders to their own). */
+    private exclude: (vaultPath: string) => boolean = () => false,
   ) {
+    // "Shared/Team" must not take "Shared/Team2/...": a folder's prefix always ends with a slash
+    if (this.prefix && !this.prefix.endsWith("/")) this.prefix += "/";
     this.hub = new LiveHub(sync.mesh, sync.link, {
       user: { name, color: colorOf(name) },
       text: (p) => this.textOf(p),
@@ -60,7 +64,7 @@ export class LiveEditors {
   }
 
   private views(): MarkdownView[] {
-    return this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v): v is MarkdownView => v instanceof MarkdownView && !!v.file && !!cmOf(v) && v.file.path.startsWith(this.prefix));
+    return this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v): v is MarkdownView => v instanceof MarkdownView && !!v.file && !!cmOf(v) && v.file.path.startsWith(this.prefix) && !this.exclude(v.file.path));
   }
   /** A view's note as the folder names it. */
   private inFolder(v: MarkdownView): string {

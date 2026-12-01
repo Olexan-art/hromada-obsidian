@@ -144,3 +144,32 @@ test("sizes are checked before decoding, and a flood of edits drops the computer
   await Promise.all(calls);
   await until("dropped from the session", () => !o.sessions.get(NOTE)?.peers.has(e.mesh.dev));
 });
+
+test("audit: a computer dropped from a session stays out; a state flood is cut; a writer made a reader goes read-only", async (t) => {
+  const w = await world({ editor: "editor", reader: "reader" });
+  t.after(w.done);
+  const o = w.by("owner"), e = w.by("editor"), r = w.by("reader");
+  open(o, NOTE, "z");
+  open(r, NOTE, "z");
+  open(e, NOTE, "z");
+  await until("all three in", () => o.sessions.get(NOTE)?.peers.size === 2 && r.sessions.has(NOTE) && e.sessions.has(NOTE));
+  const s = o.sessions.get(NOTE)!;
+  // the reader forges an edit: out; then its cursor does not bring it back
+  await r.mesh.call(o.mesh.dev, "pvm-hsync-live", { k: "up", p: NOTE, o: s.origin, d: "AAAA" });
+  await until("the reader is out", () => !o.sessions.get(NOTE)?.peers.has(r.mesh.dev));
+  await r.mesh.call(o.mesh.dev, "pvm-hsync-live", { k: "aw", p: NOTE, o: s.origin, d: "AAAA" });
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(!o.sessions.get(NOTE)?.peers.has(r.mesh.dev), "a cursor does not bring it back");
+  assert.ok(o.sessions.get(NOTE)!.kicked.has(r.mesh.dev));
+  // a state for another note this computer does not have open: not decoded, answered with an end
+  const big = "A".repeat(1000);
+  const answers = await Promise.all(Array.from({ length: 20 }, () => e.mesh.call(o.mesh.dev, "pvm-hsync-live", { k: "state", p: "Other.md", o: "zzz", d: big }).catch(() => undefined)));
+  assert.equal(answers.length, 20);
+  assert.ok(!o.sessions.has("Other.md"));
+  // the editor is made a reader: its own session starts again read-only
+  const principal = o.link.replicaOf(e.mesh.dev)!;
+  await o.link.folder.grant(principal, 1);
+  await until("the editor learns it", async () => { await o.link.syncNow(); await e.link.syncNow(); return !e.link.folder.replica.canWrite(); });
+  e.hub.setOpen([...e.texts.keys()]); // what happens on its next look (or within 10 s)
+  await until("its session is read-only now", () => e.sessions.get(NOTE)?.readOnly === true, 15_000);
+});
