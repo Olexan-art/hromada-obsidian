@@ -29,6 +29,8 @@ export interface StatusHost {
   openSettings(): void;
   unlink(): Promise<void>;
   history(): void;
+  /** 0.3.0: the shared folders' part of the menu. */
+  spaces?: { menu(m: Menu): void };
 }
 
 export interface Computer {
@@ -109,6 +111,7 @@ export function openMenu(evt: MouseEvent, h: StatusHost): void {
       .onClick(() => (s === "stopped" ? h.resume() : h.welcome())),
   );
   if (s === "setup") {
+    h.spaces?.menu(m);
     m.addSeparator();
     m.addItem((i) => i.setTitle(L("Налаштування…", "Settings…")).setIcon("settings").onClick(() => h.openSettings()));
     m.showAtMouseEvent(evt);
@@ -149,6 +152,8 @@ export function openMenu(evt: MouseEvent, h: StatusHost): void {
       .onClick(() => h.openConflicts()),
   );
   if (h.sync && h.app.workspace.getActiveFile()) m.addItem((i) => i.setTitle(L("Історія цієї нотатки — хто, що і коли змінив", "History of this note — who changed what, and when")).setIcon("history").onClick(() => h.history()));
+  h.spaces?.menu(m);
+  m.addSeparator();
   m.addItem((i) => i.setTitle(L("Останні події й налаштування…", "Recent events and settings…")).setIcon("settings").onClick(() => h.openSettings()));
   m.addSeparator();
   m.addItem((i) => i.setTitle(L("Від'єднати цей комп'ютер… (нотатки лишаються)", "Unlink this computer… (the notes stay)")).setIcon("unlink").onClick(() => void h.unlink()));

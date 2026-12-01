@@ -47,6 +47,43 @@
     transform: rotate(360deg);
   }
 }
+/* 0.3.0: shared folders in the file tree - a colour by this computer's role, a word for it, the rest on hover */
+.hromada-space-owner,
+.hromada-person-owner {
+  --hromada-space-color: var(--color-purple);
+}
+.hromada-space-editor,
+.hromada-person-editor {
+  --hromada-space-color: var(--color-green);
+}
+.hromada-space-reader,
+.hromada-person-reader {
+  --hromada-space-color: var(--color-blue);
+}
+.nav-folder-title.hromada-space {
+  box-shadow: inset 3px 0 0 var(--hromada-space-color);
+}
+.nav-folder-title.hromada-space::after {
+  content: attr(data-hromada-badge);
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--hromada-space-color);
+  background: color-mix(in srgb, var(--hromada-space-color) 14%, transparent);
+}
+.hromada-person-owner .setting-item-name,
+.hromada-person-editor .setting-item-name,
+.hromada-person-reader .setting-item-name {
+  color: var(--hromada-space-color);
+}
+.hromada-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hromada-status-busy .hromada-status-icon {
     animation: none;

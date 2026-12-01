@@ -173,8 +173,8 @@ export interface SpaceOptions {
   internet?: boolean;
   every?: number;
   trashBurstMs?: number;
-  /** Notes the file sync leaves alone (a live session keeps them in step); paths inside the space's folder. */
-  hold?: (path: string) => boolean;
+  /** Notes the file sync leaves alone (a live session keeps them in step): the space's id, a path inside its folder. */
+  hold?: (space: string, path: string) => boolean;
   /** Owner: a device with a valid invitation asks to join - true lets it in. Asked while it waits (90 s at most). */
   approve?: (req: EnrollRequest & { space: string; label: string }) => Promise<boolean>;
   onChange?: () => void;
@@ -201,7 +201,7 @@ const linkOptions = (vault: string, id: string, o: SpaceOptions) => ({
   stateDir: join(spaceDir(vault, id), "state"),
   every: o.every ?? 60_000,
   trashBurstMs: o.trashBurstMs ?? 60_000,
-  ...(o.hold ? { hold: o.hold } : {}),
+  ...(o.hold ? { hold: (p: string) => o.hold!(id, p) } : {}),
   ...(o.onError ? { onError: o.onError } : {}),
 });
 const modeOf = (role: "editor" | "reader") => (role === "editor" ? "both" : "receive") as "both" | "receive";
@@ -365,6 +365,8 @@ export async function createSpace(vault: string, configDir: string, path: string
   const rel = checkSpacePath(path, list.spaces.map((s) => s.path), configDir);
   const abs = join(vault, ...rel.split("/"));
   if (existsSync(abs) && (await readdir(abs)).length) throw new SyncError("not_empty", `${rel} holds files already: a shared folder starts empty (moving a folder in comes later)`);
+  // the personal sync learns to leave the folder alone before it exists: never recorded in the personal log
+  await writePersonalIgnore(vault, [...list.spaces.map((x) => x.path), rel]);
   await mkdir(abs, { recursive: true });
   // the folder's id is chosen here, so its mesh and its state live under it from the start
   const id = randomBytes(16).toString("hex");
@@ -387,6 +389,7 @@ export async function createSpace(vault: string, configDir: string, path: string
   } catch (e) {
     await mesh.stop();
     await rm(spaceDir(vault, id), { recursive: true, force: true }).catch(() => undefined);
+    await syncPersonalIgnore(vault).catch(() => undefined);
     throw e;
   }
   // only a space that works goes into the list (checked again there: another one may have been made meanwhile)
@@ -400,6 +403,7 @@ export async function createSpace(vault: string, configDir: string, path: string
     await link.close();
     await mesh.stop();
     await rm(spaceDir(vault, id), { recursive: true, force: true }).catch(() => undefined);
+    await syncPersonalIgnore(vault).catch(() => undefined);
     throw e;
   }
   await syncPersonalIgnore(vault);
@@ -482,7 +486,9 @@ export async function joinSpace(vault: string, configDir: string, code: string, 
         if (offer.folder !== x.folder) return;
         timers.clearTimeout(timer);
         off();
-        mkdir(abs, { recursive: true })
+        // the personal sync leaves the folder alone before anything of the space is written into it
+        writePersonalIgnore(vault, [...list.spaces.map((y) => y.path), rel])
+          .then(() => mkdir(abs, { recursive: true }))
           .then(() => accept(mesh, offer, { path: abs, ...linkOptions(vault, x.folder, o) }))
           .then(resolve, reject);
       });
@@ -502,6 +508,7 @@ export async function joinSpace(vault: string, configDir: string, code: string, 
   } catch (e) {
     await mesh.stop();
     await rm(spaceDir(vault, x.folder), { recursive: true, force: true }).catch(() => undefined);
+    await syncPersonalIgnore(vault).catch(() => undefined);
     throw e;
   }
 }

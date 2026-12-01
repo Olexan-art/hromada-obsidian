@@ -5,6 +5,8 @@ import { hostname, networkInterfaces } from "node:os";
 import { FileSystemAdapter, Notice, Plugin, type TAbstractFile, TFile } from "obsidian";
 import { nodeOk, selfCheck } from "../core/selfcheck.js";
 import { clearOwnLocks, copyWrittenHere, createVaultSync, useConfigDir, joinVaultSync, newCode, openVaultSync, unlinkVaultSync, type VaultOptions, type VaultSync } from "../core/vault.js";
+import { syncPersonalIgnore } from "../core/spaces.js";
+import { SharedSpaces } from "./spaces.js";
 
 /** The previous instance's close, kept on the window across a plugin reload (an update by BRAT, off and on again): the
  * new instance waits for it before it opens the same folder. */
@@ -51,6 +53,8 @@ export default class HromadaSyncPlugin extends Plugin {
   sync?: VaultSync;
   /** Live editing of open notes with the other computers (0.2). */
   live?: LiveEditors;
+  /** 0.3.0: folders shared with other people, each with its own mesh, sync and live editing. */
+  spaces = new SharedSpaces(this);
   saved: Saved = {};
   status?: HTMLElement;
   /** A safety stop in force (mass_change, root_changed, locked): passes wait for the person's answer. */
@@ -149,6 +153,7 @@ export default class HromadaSyncPlugin extends Plugin {
     this.sync = undefined;
     this.endLive();
     await s?.close().catch(() => undefined);
+    await this.spaces.pause();
     this.showStatus();
     new Notice(L("Синхронізацію на цьому комп'ютері поставлено на паузу.", "Sync is paused on this computer."));
   }
@@ -157,8 +162,9 @@ export default class HromadaSyncPlugin extends Plugin {
     this.saved.paused = false;
     await this.save();
     await this.reopen();
+    await this.spaces.open();
     this.showStatus();
-    if (this.sync) new Notice(L("Синхронізацію продовжено.", "Sync resumed."));
+    if (this.sync || this.spaces.spaces.length) new Notice(L("Синхронізацію продовжено.", "Sync resumed."));
   }
 
   get vaultPath(): string | undefined {
@@ -207,6 +213,7 @@ export default class HromadaSyncPlugin extends Plugin {
     }
     this.saved = ((await this.loadData()) as Saved | null) ?? {};
     this.addSettingTab(new HromadaSettingTab(this.app, this));
+    this.spaces.register();
     this.status.addClass("mod-clickable");
     this.status.onClickEvent((e) => openMenu(e, this));
     this.addRibbonIcon("refresh-cw", "Hromada Sync", (e) => openMenu(e, this));
@@ -253,14 +260,18 @@ export default class HromadaSyncPlugin extends Plugin {
       }, 5000),
     );
     this.showStatus();
-    this.app.workspace.onLayoutReady(() => void this.reopen().then(() => (this.sync || this.saved.folderId ? undefined : this.welcome())));
+    this.app.workspace.onLayoutReady(() =>
+      void this.reopen()
+        .then(() => this.spaces.open())
+        .then(() => (this.sync || this.saved.folderId || this.spaces.spaces.length ? undefined : this.welcome())),
+    );
   }
 
   override onunload(): void {
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
     // Obsidian does not wait for this: the next instance waits for `closing` before it opens the same folder
     this.endLive();
-    closing.__hromadaSyncClosing = (this.sync?.close() ?? Promise.resolve()).catch(() => undefined);
+    closing.__hromadaSyncClosing = Promise.all([this.sync?.close(), this.spaces.close()]).catch(() => undefined);
     this.sync = undefined;
   }
 
@@ -303,6 +314,8 @@ export default class HromadaSyncPlugin extends Plugin {
       this.saved.deviceName ?? sync.mesh.name,
       (dev) => sync.mesh.members().find((m) => m.dev === dev)?.name ?? dev.slice(0, 8),
       (path) => this.history(path),
+      "",
+      (path) => this.spaces.contains(path),
     );
     this.stopped = undefined;
     sync.activity.on((e) => {
@@ -326,6 +339,7 @@ export default class HromadaSyncPlugin extends Plugin {
       // whatever it could not release, with this process's own PID, is stale
       await closing.__hromadaSyncClosing;
       await clearOwnLocks(vault);
+      await syncPersonalIgnore(vault);
       const saved = { folderId: this.saved.folderId, role: this.saved.role, ...(this.saved.label ? { label: this.saved.label } : {}) };
       this.attach(await openVaultSync(vault, saved, this.opts(confirmRoot ? { confirmRoot: true } : {})));
     } catch (e) {
@@ -339,6 +353,7 @@ export default class HromadaSyncPlugin extends Plugin {
     try {
       this.status?.setText(`Hromada: ${L("запуск…", "starting…")}`);
       const label = this.app.vault.getName();
+      await syncPersonalIgnore(vault);
       const { sync, code } = await createVaultSync(vault, label, this.opts());
       this.saved = { ...this.saved, folderId: sync.folderId, role: "owner", label };
       await this.save();
@@ -364,6 +379,7 @@ export default class HromadaSyncPlugin extends Plugin {
     try {
       this.status?.setText(`Hromada: ${L("підключення…", "connecting…")}`);
       const local = this.app.vault.getFiles().length;
+      await syncPersonalIgnore(vault);
       const sync = await joinVaultSync(vault, code, { ...this.opts(), confirm: (offer) => new AcceptModal(this.app, offer, local).ask() });
       this.saved = { ...this.saved, folderId: sync.folderId, role: "member" };
       await this.save();
@@ -457,8 +473,10 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   /** A path Obsidian saw change: ~2.5 s of quiet (at most 10 s after the first), then one pass over those paths. */
-  changed(...paths: string[]) {
-    if (!this.sync) return;
+  changed(...all: string[]) {
+    // 0.3.0: a path in a shared folder is that folder's (both sides of a move across its edge are seen)
+    const paths = all.filter((p) => !this.spaces.changed(p));
+    if (!this.sync || !paths.length) return;
     for (const p of paths) this.pending.add(p);
     if (this.flushTimer) window.clearTimeout(this.flushTimer);
     if (!this.firstPending) this.firstPending = Date.now();

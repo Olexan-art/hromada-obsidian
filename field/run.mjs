@@ -403,6 +403,74 @@ try {
     return `${rows.length} versions by ${[...new Set(rows)].join(", ")}; version ${k + 1}: +${diff.add} −${diff.del} lines against now; restored as a new version (${more}), on the Laptop too`;
   });
 
+  await check("10. a shared folder: invite as a reader, let in, notes arrive, the reader cannot write, marks, who has access, made an editor", async () => {
+    const reveal = `const f = app.vault.getAbstractFileByPath(arg); const ex = app.workspace.getLeavesOfType("file-explorer")[0]; if (f && ex) { ex.view.revealInFolder(f); } await new Promise(r => setTimeout(r, 600)); p().spaces.refresh();`;
+    // the Desktop makes "Shared/Team" and a code for a reader
+    const code = await inWin(
+      D,
+      `closeModals(); p().spaces.create("Shared/Team");
+       await wait("the new folder window", () => titles().includes("New shared folder"), 10000);
+       const inputs = [...top().querySelectorAll("input[type=text]")];
+       inputs[1].value = "Team"; inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
+       await click("Create", 5000);
+       await wait("the invite window", () => titles().some(t => t.startsWith("Invite to")), 30000);
+       const sel = top().querySelector("select"); sel.value = "reader"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+       await click("Get a code", 5000);
+       return await wait("the code", () => top().querySelector("textarea[readonly]")?.value, 10000);`,
+    );
+    if (!code?.startsWith("hromada-space:")) throw new Error(`no code: ${code}`);
+    await sleep(300);
+    await shot(D, "20-space-invite.png");
+    // the Laptop joins with it; the Desktop is asked
+    await inWin(
+      L,
+      `closeModals(); p().spaces.join();
+       await wait("the join window", () => titles().includes("Join a shared folder"), 10000);
+       const t = top().querySelector("textarea"); t.value = arg; t.dispatchEvent(new Event("input", { bubbles: true }));
+       await wait("the folder filled in", () => top().querySelector("input[type=text]")?.value, 5000);
+       await click("Join", 5000);`,
+      code,
+    );
+    await inWin(D, `await wait("asked to let it in", () => titles().includes("Let them into the shared folder?"), 60000);`);
+    await sleep(300);
+    await shot(D, "21-space-approve.png");
+    const t0 = Date.now();
+    await inWin(D, `await click("Let in", 5000);`);
+    await inWin(L, `await wait("joined", () => p().spaces.spaces.length === 1, 60000);`);
+    const joinS = (Date.now() - t0) / 1000;
+    const role = await inWin(L, `return p().spaces.spaces[0].record.role;`);
+    if (role !== "reader") throw new Error(`joined as ${role}`);
+    // a note made in the shared folder arrives; the personal sync does not carry it
+    await inWin(D, `await app.vault.create("Shared/Team/Agenda.md", "# Agenda${NL}${NL}- the launch date${NL}- who brings the slides${NL}");`);
+    await inWin(L, `await wait("the agenda on the Laptop", async () => (await read("Shared/Team/Agenda.md"))?.includes("launch date"), 60000);`);
+    const personal = await inWin(D, `return p().sync.link.folder.replica.view().has("Shared/Team/Agenda.md");`);
+    if (personal) throw new Error("the personal sync recorded a note of the shared folder");
+    // the reader's own note stays on its disk
+    await inWin(L, `await app.vault.create("Shared/Team/From the laptop.md", "a reader's note");`);
+    await sleep(6000);
+    if (await inWin(D, `return !!app.vault.getAbstractFileByPath("Shared/Team/From the laptop.md");`)) throw new Error("a reader's note reached the owner");
+    // the marks in the file tree
+    for (const [c] of both) await inWin(c, reveal, "Shared/Team/Agenda.md");
+    const marks = await Promise.all(both.map(([c]) => inWin(c, `return await wait("the mark", () => document.querySelector('.nav-folder-title.hromada-space[data-path="Shared/Team"]')?.getAttribute("data-hromada-badge"), 10000);`)));
+    if (marks[0] !== "owner" || marks[1] !== "read only") throw new Error(`marks: ${JSON.stringify(marks)}`);
+    for (const [c] of both) await inWin(c, `document.querySelectorAll(".notice").forEach((n) => n.remove());`);
+    await sleep(400);
+    await shot(D, "22-space-tree-owner.png");
+    await shot(L, "23-space-tree-reader.png");
+    // who has access, on the Desktop: the Laptop as a reader; made an editor there
+    await inWin(D, `const f = app.vault.getAbstractFileByPath("Shared/Team/Agenda.md"); await app.workspace.getLeaf(false).openFile(f); app.commands.executeCommandById("hromada-sync:space-access"); await wait("who has access", () => titles().some(t => t.startsWith("Who has access")), 10000);`);
+    await sleep(300);
+    await shot(D, "24-space-access.png");
+    await inWin(D, `const sel = top().querySelector("select"); sel.value = "editor"; sel.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 1500)); closeModals();`);
+    await inWin(L, `await wait("an editor now", () => p().spaces.spaces[0].record.role === "editor" && p().spaces.spaces[0].link.folder.mode === "both", 60000);`);
+    // its note, kept on its disk while it read only, now goes
+    await inWin(L, `await app.vault.modify(app.vault.getAbstractFileByPath("Shared/Team/From the laptop.md"), "a note from the Laptop, now an editor");`);
+    await inWin(D, `await wait("the Laptop's note at the Desktop", async () => (await read("Shared/Team/From the laptop.md"))?.includes("now an editor"), 60000);`);
+    const markL = await inWin(L, reveal + ` return await wait("the mark", () => document.querySelector('.nav-folder-title.hromada-space[data-path="Shared/Team"]')?.getAttribute("data-hromada-badge"), 10000);`, "Shared/Team/Agenda.md");
+    if (markL !== "can edit") throw new Error(`the Laptop's mark after: ${markL}`);
+    return `let in after ${joinS.toFixed(1)} s; the note arrived, not in the personal log; the reader's note stayed on its disk; marks ${marks.join(" / ")}; made an editor: its note went, mark "${markL}"`;
+  });
+
   await check("settings tab: peers and recent events", async () => {
     // Obsidian 1.15 opens the settings in a window of their own: read and photograph that window
     await inWin(D, `app.setting.open(); app.setting.openTabById("hromada-sync");`);

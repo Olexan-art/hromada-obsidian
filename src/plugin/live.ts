@@ -6,7 +6,8 @@ import { type App, MarkdownView, type Plugin, setTooltip } from "obsidian";
 import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import { LiveHub, type LiveSession } from "../core/live.js";
-import type { VaultSync } from "../core/vault.js";
+import type { Mesh } from "hromada/mesh";
+import type { SyncLink } from "@hromada/sync";
 
 /** A colour for a computer's cursor, the same on every computer for one name. */
 const COLORS = ["#e0457b", "#2f9e44", "#1c7ed6", "#e8590c", "#7048e8", "#0c8599", "#d6336c", "#5c940d"];
@@ -32,7 +33,8 @@ export class LiveEditors {
   constructor(
     private app: App,
     plugin: Plugin,
-    sync: VaultSync,
+    /** The mesh and the synced folder (the personal vault's, or a shared folder's). */
+    sync: { mesh: Mesh; link: SyncLink },
     name: string,
     /** A computer's name by its device id (for the faces at the top of a note). */
     private nameOf: (dev: string) => string,
