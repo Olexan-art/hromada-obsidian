@@ -25,6 +25,8 @@ export interface SpacesHost {
 }
 
 const DAY = 86_400_000;
+/** A name in quotes as the language writes them: «Team» in Ukrainian, “Team” in English. */
+const q = (name: string) => L(`«${name}»`, `“${name}”`);
 const roleName = (r: SpaceRole) => (r === "owner" ? L("власник", "owner") : r === "editor" ? L("редагування", "can edit") : L("лише читання", "read only"));
 
 export class SharedSpaces {
@@ -68,7 +70,7 @@ export class SharedSpaces {
         : code === "root_changed"
           ? L("тека вже не та, що синхронізувалась — нічого не видалено", "the folder is not the one that was synced — nothing was deleted")
           : L("її веде інший процес", "another process runs it");
-    new Notice(`Hromada · «${label}»: ${what}.`, 15_000);
+    new Notice(`Hromada · ${q(label)}: ${what}.`, 15_000);
   }
 
   /** Opens the shared folders of this vault (after Obsidian starts, or after a pause). */
@@ -171,7 +173,7 @@ export class SharedSpaces {
         el.setAttr("data-hromada-badge", roleName(s.record.role));
         const people = s.people();
         const online = people.filter((p) => p.online).length;
-        setTooltip(el, `${L("Спільна тека", "Shared folder")} «${s.record.label}» · ${L("ви", "you")}: ${roleName(s.record.role)} · ${people.length} ${L("учасн.", "people")}${online ? ` (${online} ${L("онлайн", "online")})` : ""}`, { placement: "right" });
+        setTooltip(el, `${L("Спільна тека", "Shared folder")} ${q(s.record.label)} · ${L("ви", "you")}: ${roleName(s.record.role)} · ${people.length} ${L("учасн.", "people")}${online ? ` (${online} ${L("онлайн", "online")})` : ""}`, { placement: "right" });
         this.marked.add(el);
       }
     }
@@ -227,7 +229,7 @@ export class SharedSpaces {
       const online = people.filter((p) => p.online).length;
       m.addItem((i) =>
         i
-          .setTitle(`${L("Спільна", "Shared")}: «${s.record.label}» — ${roleName(s.record.role)} · ${online}/${people.length} ${L("онлайн", "online")}`)
+          .setTitle(`${L("Спільна", "Shared")}: ${q(s.record.label)} — ${roleName(s.record.role)} · ${online}/${people.length} ${L("онлайн", "online")}`)
           .setIcon(s.record.role === "reader" ? "eye" : "users")
           .onClick(() => new AccessModal(this.host.app, this, s).open()),
       );

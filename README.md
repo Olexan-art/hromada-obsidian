@@ -8,11 +8,55 @@ Built on [hromada](https://github.com/Olexan-art/hromada) (an encrypted mesh of 
 plugin; not made or endorsed by the Obsidian team.
 
 **Status: beta, desktop (Windows, macOS, Linux).** It keeps a whole vault the same on your computers while Obsidian is
-open - and since 0.2 several computers can edit one note at once, each seeing the others' cursors. Computers on one
+open - since 0.2 several computers can edit one note at once, each seeing the others' cursors, and since 0.3 one
+folder can be shared with other people. Computers on one
 network (at home, in an office) find each other by themselves. Computers in different places (home and work) connect
 directly over the internet too: the plugin asks your router to forward a port, with no server in between ([Network
 use](#network-use)).
 Phones and a background app that syncs with Obsidian closed come after.
+
+## New in 0.3
+
+**Share one folder with other people.** Next to the vault you keep the same on your own computers, any folder can be
+shared with a colleague, a friend, a client - and only that folder: they never see the rest of your vault, nor your own
+computers. Still no server: their computer and yours connect directly, end-to-end encrypted.
+
+<p>
+<img src="docs/screenshots/20-space-invite.png" width="49%" alt="Invite to Team: what they can do (read and edit, or read only), for how long (no limit, 1, 7 or 30 days), and a one-use code with what to tell them">
+<img src="docs/screenshots/21-space-approve.png" width="49%" alt="Let them into the shared folder? Laptop asks for access to Team, read only. Do not let in, or Let in">
+</p>
+
+- **Invite** (left): choose what they can do - *read and edit* or *read only* - and for how long, and send them the
+  one-use code. They paste it into **Join a shared folder**.
+- **You let each device in** (right): when someone uses your code, your Obsidian asks. Nothing of the folder reaches
+  their device before you say yes; no answer within a minute is a no. Keep Obsidian open on your computer while they
+  connect.
+
+<p>
+<img src="docs/screenshots/22-space-tree-owner.png" width="49%" alt="The file tree on the owner's computer: the shared folder Team with a purple edge and the word owner">
+<img src="docs/screenshots/23-space-tree-reader.png" width="49%" alt="The file tree on a reader's computer: the same folder with a blue edge and the words read only">
+</p>
+
+- **Marks in the file tree**: each shared folder has a coloured edge and a word for your role in it - *owner* (left),
+  *can edit*, *read only* (right) - and who is in it on hover. A reader's own changes stay on their computer.
+
+<p>
+<img src="docs/screenshots/24-space-access.png" width="49%" alt="Who has access: Team. Laptop, read only, online, with a role to choose and Remove; Invite">
+<img src="docs/screenshots/25-space-menu.png" width="49%" alt="The status bar menu with the shared folder Team, owner, 1 of 1 online, New shared folder and Join a shared folder">
+</p>
+
+- **Who has access** (left): everyone in the folder, online or not, their role and until when. Make a reader an editor
+  or the other way round (at once), give someone 7 more days, or take access back - also while they are away. Right
+  click the folder, or the command *Who has access to this shared folder*.
+- **In the status bar menu** (right): each shared folder with your role and who is online, *New shared folder* and
+  *Join a shared folder*.
+- **Live editing** works in a shared folder too - edits are taken only from people who may write it now; a reader sees
+  the others type, read-only.
+- A file larger than 50 MB is not synced in a shared folder (your own vault has no limit); up to 5 shared folders.
+  Everyone in a shared folder needs Hromada Sync 0.3.0 or later.
+
+**Good to know:** the plugin is installed on each computer separately - your notes sync, Obsidian's settings and plugins
+do not. And it syncs while Obsidian is open: a computer with Obsidian closed catches up as soon as you open it.
 
 ## New in 0.2
 

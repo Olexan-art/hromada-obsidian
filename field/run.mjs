@@ -421,6 +421,7 @@ try {
     if (!code?.startsWith("hromada-space:")) throw new Error(`no code: ${code}`);
     await sleep(300);
     await shot(D, "20-space-invite.png");
+    await inWin(D, `closeModals();`);
     // the Laptop joins with it; the Desktop is asked
     await inWin(
       L,
@@ -441,7 +442,7 @@ try {
     const role = await inWin(L, `return p().spaces.spaces[0].record.role;`);
     if (role !== "reader") throw new Error(`joined as ${role}`);
     // a note made in the shared folder arrives; the personal sync does not carry it
-    await inWin(D, `await app.vault.create("Shared/Team/Agenda.md", "# Agenda${NL}${NL}- the launch date${NL}- who brings the slides${NL}");`);
+    await inWin(D, `await app.vault.create("Shared/Team/Agenda.md", "For Friday${NL}${NL}- the launch date${NL}- who brings the slides${NL}");`);
     await inWin(L, `await wait("the agenda on the Laptop", async () => (await read("Shared/Team/Agenda.md"))?.includes("launch date"), 60000);`);
     const personal = await inWin(D, `return p().sync.link.folder.replica.view().has("Shared/Team/Agenda.md");`);
     if (personal) throw new Error("the personal sync recorded a note of the shared folder");
@@ -453,7 +454,7 @@ try {
     for (const [c] of both) await inWin(c, reveal, "Shared/Team/Agenda.md");
     const marks = await Promise.all(both.map(([c]) => inWin(c, `return await wait("the mark", () => document.querySelector('.nav-folder-title.hromada-space[data-path="Shared/Team"]')?.getAttribute("data-hromada-badge"), 10000);`)));
     if (marks[0] !== "owner" || marks[1] !== "read only") throw new Error(`marks: ${JSON.stringify(marks)}`);
-    for (const [c] of both) await inWin(c, `document.querySelectorAll(".notice").forEach((n) => n.remove());`);
+    for (const [c] of both) await inWin(c, `closeModals(); document.querySelectorAll(".notice").forEach((n) => n.remove());`);
     await sleep(400);
     await shot(D, "22-space-tree-owner.png");
     await shot(L, "23-space-tree-reader.png");
@@ -461,6 +462,11 @@ try {
     await inWin(D, `const f = app.vault.getAbstractFileByPath("Shared/Team/Agenda.md"); await app.workspace.getLeaf(false).openFile(f); app.commands.executeCommandById("hromada-sync:space-access"); await wait("who has access", () => titles().some(t => t.startsWith("Who has access")), 10000);`);
     await sleep(300);
     await shot(D, "24-space-access.png");
+    // the status menu with the shared folder in it
+    await inWin(D, `closeModals(); document.querySelectorAll(".notice").forEach((n) => n.remove()); const el = p().status; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + 5, clientY: r.top + 5 })); await wait("the menu", () => document.querySelector(".menu"), 5000);`);
+    await sleep(400);
+    await shot(D, "25-space-menu.png");
+    await inWin(D, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(".menu")?.remove(); const f = app.vault.getAbstractFileByPath("Shared/Team/Agenda.md"); await app.workspace.getLeaf(false).openFile(f); app.commands.executeCommandById("hromada-sync:space-access"); await wait("who has access", () => titles().some(t => t.startsWith("Who has access")), 10000);`);
     await inWin(D, `const sel = top().querySelector("select"); sel.value = "editor"; sel.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 1500)); closeModals();`);
     await inWin(L, `await wait("an editor now", () => p().spaces.spaces[0].record.role === "editor" && p().spaces.spaces[0].link.folder.mode === "both", 60000);`);
     // its note, kept on its disk while it read only, now goes
