@@ -468,7 +468,17 @@ try {
     await inWin(D, `await wait("the Laptop's note at the Desktop", async () => (await read("Shared/Team/From the laptop.md"))?.includes("now an editor"), 60000);`);
     const markL = await inWin(L, reveal + ` return await wait("the mark", () => document.querySelector('.nav-folder-title.hromada-space[data-path="Shared/Team"]')?.getAttribute("data-hromada-badge"), 10000);`, "Shared/Team/Agenda.md");
     if (markL !== "can edit") throw new Error(`the Laptop's mark after: ${markL}`);
-    return `let in after ${joinS.toFixed(1)} s; the note arrived, not in the personal log; the reader's note stayed on its disk; marks ${marks.join(" / ")}; made an editor: its note went, mark "${markL}"`;
+    // turned off and on at once on the Laptop: the shared folder opens again (the previous instance closed first)
+    await inWin(
+      L,
+      `await app.plugins.disablePlugin("hromada-sync"); await app.plugins.enablePlugin("hromada-sync");
+       await wait("the shared folder open again", () => p()?.spaces?.spaces.length === 1, 60000);`,
+    );
+    await inWin(D, `await app.vault.create("Shared/Team/After reload.md", "still shared${NL}");`);
+    await inWin(L, `await wait("a shared note after the reload", async () => (await read("Shared/Team/After reload.md"))?.includes("still shared"), 60000);`);
+    const errs = await inWin(L, `return [...document.querySelectorAll(".notice")].map((n) => n.textContent).filter((t) => t.includes("another process"));`);
+    if (errs.length) throw new Error(`a lock after the reload: ${errs.join(" | ")}`);
+    return `reopened after off/on; let in after ${joinS.toFixed(1)} s; the note arrived, not in the personal log; the reader's note stayed on its disk; marks ${marks.join(" / ")}; made an editor: its note went, mark "${markL}"`;
   });
 
   await check("settings tab: peers and recent events", async () => {

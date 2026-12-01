@@ -178,7 +178,8 @@ export interface SpaceOptions {
   /** Owner: a device with a valid invitation asks to join - true lets it in. Asked while it waits (90 s at most). */
   approve?: (req: EnrollRequest & { space: string; label: string }) => Promise<boolean>;
   onChange?: () => void;
-  onError?: (e: unknown) => void;
+  /** Something went wrong in a space (its id, when known). */
+  onError?: (e: unknown, space?: string) => void;
 }
 
 export interface Space {
@@ -202,7 +203,7 @@ const linkOptions = (vault: string, id: string, o: SpaceOptions) => ({
   every: o.every ?? 60_000,
   trashBurstMs: o.trashBurstMs ?? 60_000,
   ...(o.hold ? { hold: (p: string) => o.hold!(id, p) } : {}),
-  ...(o.onError ? { onError: o.onError } : {}),
+  ...(o.onError ? { onError: (e: unknown) => o.onError!(e, id) } : {}),
 });
 const modeOf = (role: "editor" | "reader") => (role === "editor" ? "both" : "receive") as "both" | "receive";
 const rightsOf = (role: "editor" | "reader") => (role === "editor" ? RIGHTS.read | RIGHTS.write : RIGHTS.read);
@@ -528,6 +529,17 @@ async function openOne(vault: string, record: SpaceRecord, o: SpaceOptions, ref:
   }
 }
 
+/** Locks this very process left behind in the spaces' state (a plugin turned off and on in the same window): once the
+ * previous instance's close has been waited for, a lock with this process's own PID can only be stale. */
+export async function clearOwnSpaceLocks(vault: string): Promise<void> {
+  for (const r of (await readSpaces(vault).catch(() => ({ spaces: [] as SpaceRecord[] }))).spaces) {
+    for (const f of [join(spaceDir(vault, r.id), "state", "lock"), join(spaceDir(vault, r.id), "mesh", "slot-0.lock")]) {
+      const pid = Number((await readFile(f, "utf8").catch(() => "")).trim());
+      if (pid === process.pid) await rm(f, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
 /** Opens every space of this vault (after Obsidian starts). One that fails to open is reported, the others run. */
 export async function openSpaces(vault: string, o: SpaceOptions = {}): Promise<Space[]> {
   const out: Space[] = [];
@@ -535,7 +547,7 @@ export async function openSpaces(vault: string, o: SpaceOptions = {}): Promise<S
     try {
       out.push(await openOne(vault, r, o));
     } catch (e) {
-      o.onError?.(e);
+      o.onError?.(e, r.id);
     }
   }
   return out;

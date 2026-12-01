@@ -2,7 +2,7 @@
 // live session (y-codemirror.next: the shared text, the other computer's cursor and name in the note).
 import { Compartment, EditorState, type Extension, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { type App, MarkdownView, type Plugin, setTooltip } from "obsidian";
+import { type App, type EventRef, MarkdownView, type Plugin, setTooltip } from "obsidian";
 import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import { LiveHub, type LiveSession } from "../core/live.js";
@@ -29,6 +29,7 @@ export class LiveEditors {
   private undos = new Map<string, Y.UndoManager[]>();
   private timer?: number;
   private closed = false;
+  private refs: EventRef[] = [];
 
   constructor(
     private app: App,
@@ -59,9 +60,9 @@ export class LiveEditors {
     });
     // the notes open here: when the layout or the open file changes, and (debounced) when their text changes, so a
     // session starts as soon as both sides hold the same text
-    plugin.registerEvent(this.app.workspace.on("layout-change", () => this.look()));
-    plugin.registerEvent(this.app.workspace.on("file-open", () => this.look()));
-    plugin.registerEvent(this.app.workspace.on("editor-change", () => this.soon()));
+    // kept, so a binding closed before the plugin (a pause, a shared folder left) lets go of them and of its hub
+    this.refs = [this.app.workspace.on("layout-change", () => this.look()), this.app.workspace.on("file-open", () => this.look()), this.app.workspace.on("editor-change", () => this.soon())];
+    for (const r of this.refs) plugin.registerEvent(r);
     this.look();
   }
 
@@ -184,6 +185,8 @@ export class LiveEditors {
 
   close(): void {
     this.closed = true;
+    for (const r of this.refs) this.app.workspace.offref(r);
+    this.refs = [];
     if (this.timer) window.clearTimeout(this.timer);
     for (const p of [...this.bound.keys()]) this.unbind(p);
     this.hub.close();

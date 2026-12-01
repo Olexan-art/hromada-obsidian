@@ -4,7 +4,7 @@
 import { type App, type Menu, Modal, Notice, Setting, type TextComponent, TFolder, setTooltip } from "obsidian";
 import type { EnrollRequest } from "hromada/mesh";
 import {
-  createSpace, decodeSpaceCode, inviteToSpace, joinSpace, leaveSpace, openSpaces, removeMember, setRole, setUntil,
+  clearOwnSpaceLocks, createSpace, decodeSpaceCode, inviteToSpace, joinSpace, leaveSpace, openSpaces, removeMember, setRole, setUntil,
   type Space, type SpaceOptions, type SpaceRole,
 } from "../core/spaces.js";
 import { L } from "./i18n.js";
@@ -46,8 +46,29 @@ export class SharedSpaces {
       hold: (id, p) => this.live.get(id)?.hub.held(p) ?? false,
       approve: (req) => new ApproveModal(this.host.app, req).ask(),
       onChange: () => this.refresh(),
-      onError: this.host.onError,
+      onError: (e, id) => this.error(e, id),
     };
+  }
+
+  /** A shared folder's trouble is its own: told with its name, the personal vault's state untouched (a safety stop of a
+   * shared folder pauses it alone; its own window comes in 0.3.1). */
+  private shownErrors = new Set<string>();
+  private error(e: unknown, id?: string): void {
+    const code = (e as { code?: string })?.code ?? "";
+    const label = this.spaces.find((s) => s.record.id === id)?.record.label ?? L("спільна тека", "shared folder");
+    console.warn(`[hromada-sync] shared folder ${label}:`, e);
+    if (code !== "mass_change" && code !== "root_changed" && code !== "locked") return;
+    const key = `${id}:${code}`;
+    if (this.shownErrors.has(key)) return;
+    this.shownErrors.add(key);
+    window.setTimeout(() => this.shownErrors.delete(key), 60_000);
+    const what =
+      code === "mass_change"
+        ? L("зникло або змінилося дуже багато файлів одразу — нічого не відправлено", "a great many files vanished or changed at once — nothing was sent")
+        : code === "root_changed"
+          ? L("тека вже не та, що синхронізувалась — нічого не видалено", "the folder is not the one that was synced — nothing was deleted")
+          : L("її веде інший процес", "another process runs it");
+    new Notice(`Hromada · «${label}»: ${what}.`, 15_000);
   }
 
   /** Opens the shared folders of this vault (after Obsidian starts, or after a pause). */
@@ -55,6 +76,8 @@ export class SharedSpaces {
     const vault = this.host.vaultPath;
     if (!vault || this.host.paused || this.spaces.length) return;
     try {
+      // this window's own previous instance closed first (the caller waited for it): its locks are stale
+      await clearOwnSpaceLocks(vault);
       for (const s of await openSpaces(vault, this.opts())) this.attach(s);
     } catch (e) {
       this.host.onError(e);
@@ -95,6 +118,15 @@ export class SharedSpaces {
   async pause(): Promise<void> {
     await this.close();
     this.closed = false;
+  }
+
+  /** Members online across the shared folders, for the status bar of a computer that has only them. */
+  online(): string[] {
+    return [...new Set(this.spaces.flatMap((s) => s.people().filter((p) => p.online).map((p) => p.name)))];
+  }
+  /** A pass over every shared folder now. */
+  async passAll(): Promise<void> {
+    await Promise.all(this.spaces.map((s) => s.link.syncNow().catch(this.host.onError)));
   }
 
   /** The shared folder a vault path is in (its folder, or a note in it). */
@@ -353,7 +385,9 @@ class JoinSpaceModal extends Modal {
       try {
         const x = decodeSpaceCode(area.value);
         if (!path) {
-          path = `${L("Спільне", "Shared")}/${x.label}`;
+          // someone else's name for the folder: nothing a folder name cannot hold (Windows' reserved signs, "..")
+          const name = x.label.replace(/[\\/:*?"<>|]/g, " ").replace(/\.{2,}/g, ".").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "") || L("Тека", "Folder");
+          path = `${L("Спільне", "Shared")}/${name}`;
           field?.setValue(path);
         }
         where.setDesc(L(`«${x.label}» · ${roleName(x.role)}`, `“${x.label}” · ${roleName(x.role)}`));

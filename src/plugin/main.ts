@@ -109,10 +109,16 @@ export default class HromadaSyncPlugin extends Plugin {
 
   /** Asks the router again, tells the others, dials who is apart (hromada does it by itself within 30 s otherwise). */
   reconnect(why: string) {
-    const sync = this.sync;
-    if (!sync || this.paused) return;
+    if (this.paused) return;
+    // the personal mesh and every shared folder's own
+    const meshes = [this.sync?.mesh, ...this.spaces.spaces.map((s) => s.mesh)].filter((m) => m !== undefined);
+    if (!meshes.length) return;
     console.debug(`[hromada-sync] reconnecting now (${why})`);
-    void sync.mesh.reconnectNow().catch(() => undefined);
+    for (const m of meshes) void m.reconnectNow().catch(() => undefined);
+  }
+
+  inShared(path: string): boolean {
+    return this.spaces.contains(path);
   }
 
   endLive() {
@@ -223,7 +229,7 @@ export default class HromadaSyncPlugin extends Plugin {
     this.addCommand({ id: "history", name: L("Історія цієї нотатки", "History of this note"), callback: () => this.history() });
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, file) => {
-        if (!(file instanceof TFile) || !this.sync) return;
+        if (!(file instanceof TFile) || !this.sync || this.spaces.contains(file.path)) return;
         menu.addItem((i) => i.setTitle(L("Історія змін (Hromada)", "Version history (Hromada)")).setIcon("history").onClick(() => this.history(file.path)));
       }),
     );
@@ -260,10 +266,15 @@ export default class HromadaSyncPlugin extends Plugin {
       }, 5000),
     );
     this.showStatus();
+    // the previous instance of this plugin in this window (reloaded by an update, off and on) closes first - the personal
+    // sync and the shared folders alike, also on a computer that has only shared folders
     this.app.workspace.onLayoutReady(() =>
-      void this.reopen()
-        .then(() => this.spaces.open())
-        .then(() => (this.sync || this.saved.folderId || this.spaces.spaces.length ? undefined : this.welcome())),
+      void (async () => {
+        await closing.__hromadaSyncClosing;
+        await this.reopen();
+        await this.spaces.open();
+        if (!this.sync && !this.saved.folderId && !this.spaces.spaces.length) this.welcome();
+      })(),
     );
   }
 
@@ -490,6 +501,7 @@ export default class HromadaSyncPlugin extends Plugin {
   }
 
   async pass(paths?: string[]) {
+    if (!paths) void this.spaces.passAll();
     if (!this.sync || this.stopped) return void this.showStatus();
     this.running++;
     this.showStatus();

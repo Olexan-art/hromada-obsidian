@@ -29,8 +29,10 @@ export interface StatusHost {
   openSettings(): void;
   unlink(): Promise<void>;
   history(): void;
-  /** 0.3.0: the shared folders' part of the menu. */
-  spaces?: { menu(m: Menu): void };
+  /** 0.3.0: a path in a shared folder (its history is not the personal one). */
+  inShared?(path: string): boolean;
+  /** 0.3.0: the shared folders: their part of the menu, and (with no personal sync) the state. */
+  spaces?: { menu(m: Menu): void; spaces: unknown[]; online(): string[] };
 }
 
 export interface Computer {
@@ -45,7 +47,8 @@ type State = "setup" | "stopped" | "paused" | "busy" | "ok" | "alone";
 function stateOf(h: StatusHost): State {
   if (h.stopped) return "stopped";
   if (h.paused) return "paused";
-  if (!h.sync) return "setup";
+  // 0.3.0: a computer with shared folders only (a guest who installed the plugin for one) is set up all the same
+  if (!h.sync) return h.spaces?.spaces.length ? (h.busy() ? "busy" : h.spaces.online().length ? "ok" : "alone") : "setup";
   if (h.busy()) return "busy";
   return h.computers().some((c) => c.online) ? "ok" : "alone";
 }
@@ -63,7 +66,7 @@ export function older(a: string | undefined, b: string): boolean {
 
 /** One sentence for the state: the tooltip, and the first line of the menu. */
 export function sentence(h: StatusHost, short = false): string {
-  const online = h.computers().filter((c) => c.online).map((c) => c.name);
+  const online = h.sync ? h.computers().filter((c) => c.online).map((c) => c.name) : (h.spaces?.online() ?? []);
   const last = h.sync ? ago(h.sync.activity.lastChange) : "";
   switch (stateOf(h)) {
     case "setup":
@@ -138,7 +141,7 @@ export function openMenu(evt: MouseEvent, h: StatusHost): void {
     );
 
   m.addSeparator();
-  if (h.sync && !h.paused) {
+  if ((h.sync || h.spaces?.spaces.length) && !h.paused) {
     m.addItem((i) => i.setTitle(L("Синхронізувати зараз — зміни й так ідуть самі за кілька секунд", "Sync now — changes go by themselves within seconds anyway")).setIcon("refresh-cw").onClick(() => void h.pass()));
     m.addItem((i) => i.setTitle(L("Пауза — нічого не відправляти й не приймати на цьому комп'ютері", "Pause — send and take nothing on this computer")).setIcon("pause").onClick(() => void h.pause()));
   }
@@ -151,7 +154,7 @@ export function openMenu(evt: MouseEvent, h: StatusHost): void {
       .setIcon(n ? "alert-triangle" : "trash-2")
       .onClick(() => h.openConflicts()),
   );
-  if (h.sync && h.app.workspace.getActiveFile()) m.addItem((i) => i.setTitle(L("Історія цієї нотатки — хто, що і коли змінив", "History of this note — who changed what, and when")).setIcon("history").onClick(() => h.history()));
+  if (h.sync && h.app.workspace.getActiveFile() && !h.inShared?.(h.app.workspace.getActiveFile()!.path)) m.addItem((i) => i.setTitle(L("Історія цієї нотатки — хто, що і коли змінив", "History of this note — who changed what, and when")).setIcon("history").onClick(() => h.history()));
   h.spaces?.menu(m);
   m.addSeparator();
   m.addItem((i) => i.setTitle(L("Останні події й налаштування…", "Recent events and settings…")).setIcon("settings").onClick(() => h.openSettings()));
