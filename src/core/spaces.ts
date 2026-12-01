@@ -251,10 +251,10 @@ class RunningSpace implements Space {
           if (offered.has(m.dev)) continue;
           offered.add(m.dev);
           const r = rec;
-          // the rights the offer carries are given when its replica says hello: recorded as given
+          // the offer carries the rights to its replica's hello; recorded as given only once a grant is written (an offer
+          // lives in memory only: after a restart here, the first hello is given them by the loop below)
           this.link
             .share(m.dev, { mode: modeOf(r.role), label: this.record.label, ...(r.until ? { until: r.until } : {}) })
-            .then(() => remember(this.vault, this.record, m.dev, { ...(this.record.members?.[m.dev] ?? r), applied: want }))
             .catch((e) => {
               offered.delete(m.dev);
               this.o.onError?.(e);
@@ -424,7 +424,8 @@ async function giveRights(vault: string, space: Space, dev: string, m: SpaceMemb
   }
   // never said hello: the waiting offer is changed (share keeps it even when the device is away)
   await space.link.share(dev, { mode: modeOf(m.role), label: space.record.label, ...(m.until ? { until: m.until } : {}) }).catch(() => undefined);
-  await remember(vault, space.record, dev, { ...m, applied: grantKey(m) });
+  // not given yet: an offer lives in memory only (a restart here forgets it), so the first hello gives the rights
+  await remember(vault, space.record, dev, { ...m, applied: undefined });
 }
 
 /** Owner: a member's role changes (an editor made a reader cannot write from this moment - on every replica once the
