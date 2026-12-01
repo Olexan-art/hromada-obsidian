@@ -18,11 +18,12 @@
     "typecheck": "tsc -p tsconfig.json",
     "lint": "biome lint .",
     "load-check": "node scripts/load-check.mjs",
-    "dev": "node esbuild.config.mjs"
+    "dev": "node esbuild.config.mjs",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@hromada/sync": "0.6.3",
-    "hromada": "5.7.1",
+    "@hromada/sync": "0.6.4",
+    "hromada": "5.7.2",
     "y-codemirror.next": "0.3.6",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33"
@@ -32,6 +33,7 @@
     "@types/node": "24.19.2",
     "esbuild": "0.28.2",
     "obsidian": "1.14.4",
+    "tsx": "4.21.0",
     "typescript": "7.0.2"
   }
 }

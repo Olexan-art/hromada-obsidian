@@ -8,9 +8,15 @@
 // twice. While a session is on, the note is held from the file sync (neither recorded nor written from the network):
 // the editors keep it in step themselves, and when the session ends both disks hold the same bytes, which the file
 // sync then records once, with no conflict copy.
+//
+// 0.3.0 (folders shared with other people): every edit and every state is taken only from a computer whose replica may
+// write the folder now (link.canWrite: its role, not revoked, its time not over) - checked on each one, so a role
+// lowered or a time that ran out stops its edits at once; a reader joins a session and sees the edits, read-only. A
+// note's path must be a plain path inside the folder. Sizes are checked before anything is decoded, and a computer
+// that floods a session is dropped from it.
 import { createHash } from "node:crypto";
 import type { Mesh } from "hromada/mesh";
-import type { SyncLink } from "@hromada/sync";
+import { normalizePath, type SyncLink } from "@hromada/sync";
 import * as timers from "node:timers";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import * as Y from "yjs";
@@ -33,6 +39,8 @@ export interface LiveSession {
   /** The computer that started it (put the text in): every message of the session names it, so two sessions of one
    * note started at once (one computer not yet told of the other) never mix - the one of the lower id is kept. */
   origin: string;
+  /** 0.3.0: this computer may not write the folder: the editor is read-only, and nothing typed here is sent. */
+  readOnly: boolean;
 }
 
 export interface LiveOptions {
@@ -55,11 +63,25 @@ type Msg =
   | { k: "aw"; p: string; d: string; o: string }
   | { k: "end"; p: string; o?: string };
 
+/** 0.3.0: the largest messages taken, before decoding (base64 of 4 KB, 1 MB). A state is bounded by the folder's file
+ * limit (64 MB without one). */
+const B64 = (bytes: number) => Math.ceil(bytes / 3) * 4;
+const MAX_AW = B64(4 * 1024);
+const MAX_UP = B64(1024 * 1024);
+const MAX_STATE = 64 * 1024 * 1024;
+/** 0.3.0: per computer and second: cursors past this are dropped; edits past this drop the computer from the session. */
+const RATE = { aw: 20, up: 60 };
+
+/** 0.3.0: a note's path as the folder holds it - relative, no "..", no sync names; anything else is not taken. */
+export function plainPath(p: string): boolean {
+  return normalizePath(p) === p && !p.split("/").some((seg) => seg === ".hromada" || seg === ".hromada-trash" || seg.endsWith(".hromada.part"));
+}
+
 const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
 const unb64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
 
 /** Checks what came from another computer: the shape, and sizes a note can have. */
-function clean(x: unknown): Msg | undefined {
+function clean(x: unknown, maxState: number): Msg | undefined {
   if (typeof x !== "object" || x === null) return undefined;
   const o = x as Record<string, unknown>;
   const str = (v: unknown, n: number) => (typeof v === "string" && v.length <= n ? v : undefined);
@@ -69,16 +91,17 @@ function clean(x: unknown): Msg | undefined {
       const r = n as Record<string, unknown>;
       const p = str(r?.p, 1024);
       const h = str(r?.h, 64);
-      return p && h ? [{ p, h }] : [];
+      return p && h && plainPath(p) ? [{ p, h }] : [];
     });
     return { k: "open", notes };
   }
   const p = str(o.p, 1024);
-  if (!p) return undefined;
+  if (!p || !plainPath(p)) return undefined;
   const origin = str(o.o, 128);
   if (o.k === "end") return { k: "end", p, ...(origin ? { o: origin } : {}) };
   if (!origin) return undefined;
-  const d = str(o.d, 64 * 1024 * 1024);
+  // the size is checked on the base64 text, before anything is decoded
+  const d = str(o.d, o.k === "aw" ? MAX_AW : o.k === "up" ? MAX_UP : B64(maxState));
   if (d === undefined) return undefined;
   if (o.k === "state") {
     // the others already in the session, so a newcomer exchanges edits with each of them, not only with the sender
@@ -99,6 +122,8 @@ export class LiveHub {
   private told = "";
   private timer: ReturnType<typeof timers.setInterval>;
   private closed = false;
+  /** 0.3.0: messages per computer in the current second, by kind. */
+  private counts = new Map<string, { at: number; aw: number; up: number }>();
 
   constructor(
     private mesh: Mesh,
@@ -109,7 +134,7 @@ export class LiveHub {
       mesh.serve(LIVE, () => true, (m, body) => {
         // only a computer whose replica of this folder may read it takes part
         if (!this.link.allowed(m.dev)) throw Object.assign(new Error("no replica of this folder there may read it"), { code: "not_allowed" });
-        const msg = clean(body);
+        const msg = clean(body, this.maxState());
         if (msg) this.receive(m.dev, msg);
         return true;
       });
@@ -118,6 +143,33 @@ export class LiveHub {
     }
     this.timer = timers.setInterval(() => void this.tell(true), PRESENCE_MS);
     this.timer.unref?.();
+  }
+
+  /** 0.3.0: may that computer write the folder now? (its role, revocation and time, as the folder's ACL says) */
+  private writer(dev: string): boolean {
+    try {
+      return this.link.canWrite(dev);
+    } catch {
+      return false;
+    }
+  }
+  /** May this computer write it? */
+  private writesHere(): boolean {
+    return this.link.folder.replica.canWrite() && this.link.folder.mode !== "receive";
+  }
+  private maxState(): number {
+    return this.link.folder.limits.maxFileBytes ?? MAX_STATE;
+  }
+  /** Counts a message of a computer; false when it is over this second's allowance. */
+  private within(dev: string, k: "aw" | "up"): boolean {
+    const now = Date.now();
+    let c = this.counts.get(dev);
+    if (!c || now - c.at >= 1000) {
+      c = { at: now, aw: 0, up: 0 };
+      this.counts.set(dev, c);
+    }
+    c[k]++;
+    return c[k] <= RATE[k];
   }
 
   /** Whether the file sync must leave a note alone now (a session keeps it in step). */
@@ -171,6 +223,9 @@ export class LiveHub {
     // a computer gone from the network leaves the sessions
     const online = new Set(this.link.peers().map((p) => p.dev));
     for (const s of this.sessions.values()) for (const d of [...s.peers]) if (!online.has(d)) this.leave(s, d);
+    // 0.3.0: what a computer gone said it had open, and its counters, go with it
+    for (const d of [...this.theirs.keys()]) if (!online.has(d)) this.theirs.delete(d);
+    for (const d of [...this.counts.keys()]) if (!online.has(d)) this.counts.delete(d);
   }
 
   private receive(dev: string, m: Msg): void {
@@ -184,6 +239,11 @@ export class LiveHub {
       return;
     }
     if (m.k === "state") {
+      // 0.3.0: a session's text comes only from a computer that may write the folder
+      if (!this.writer(dev)) {
+        this.send(dev, { k: "end", p: m.p, o: m.o });
+        return;
+      }
       this.join(dev, m.p, unb64(m.d), m.w ?? [], m.o);
       return;
     }
@@ -194,6 +254,14 @@ export class LiveHub {
     }
     // an edit or a cursor of another session of this note (started at once elsewhere): never mixed in
     if (!s || m.o !== s.origin) return;
+    // 0.3.0: an edit from a computer that may not write the folder (now): it is dropped from the session at once; so is
+    // one that floods it. Cursors over the allowance are only dropped.
+    if (m.k === "up" && (!this.writer(dev) || !this.within(dev, "up"))) {
+      if (s.peers.has(dev)) this.leave(s, dev);
+      this.send(dev, { k: "end", p: s.path, o: s.origin });
+      return;
+    }
+    if (m.k === "aw" && !this.within(dev, "aw")) return;
     // with three or more, a computer that joined through another one is met by its first edit or cursor
     if (!s.peers.has(dev)) {
       if (!this.link.allowed(dev)) return;
@@ -231,13 +299,16 @@ export class LiveHub {
     }
     const h = this.mine.get(path);
     if (!h) return;
-    // only once every computer online has told what it has open: else one not heard from yet (with a lower id) may
-    // start the same note at the same moment
-    if ([...online].some((d) => !this.theirs.has(d))) return;
+    // 0.3.0: only a computer that may write the folder starts a session (puts the text in)
+    if (!this.writesHere()) return;
+    // only once every writer online has told what it has open: else one not heard from yet (with a lower id) may start
+    // the same note at the same moment. A reader that has not told yet holds nothing up (one silent guest could keep
+    // every session from starting)
+    if ([...online].some((d) => this.writer(d) && !this.theirs.has(d))) return;
     const same = [...this.theirs].filter(([dev, notes]) => online.has(dev) && notes.get(path) === h).map(([dev]) => dev);
     if (!same.length) return;
-    // the lowest device id puts the text in; the others wait for its state
-    if (same.some((d) => d < this.mesh.dev)) return;
+    // the lowest device id among the writers puts the text in; the others wait for its state
+    if (same.some((d) => d < this.mesh.dev && this.writer(d))) return;
     const text = this.o.text(path);
     if (text === undefined || textHash(text) !== h) return;
     const doc = new Y.Doc();
@@ -283,9 +354,11 @@ export class LiveHub {
   private start(path: string, doc: Y.Doc, peers: string[], origin: string): LiveSession {
     const awareness = new Awareness(doc);
     awareness.setLocalStateField("user", { name: this.o.user.name, color: this.o.user.color, colorLight: `${this.o.user.color}33` });
-    const s: LiveSession = { path, doc, text: doc.getText("note"), awareness, peers: new Set(peers), origin };
+    const s: LiveSession = { path, doc, text: doc.getText("note"), awareness, peers: new Set(peers), origin, readOnly: !this.writesHere() };
     doc.on("update", (u: Uint8Array, from: unknown) => {
       if (from === REMOTE) return;
+      // 0.3.0: nothing typed on a computer that may not write goes out (the others would drop it anyway)
+      if (s.readOnly || !this.writesHere()) return;
       for (const d of s.peers) this.send(d, { k: "up", p: path, o: origin, d: b64(u) });
     });
     awareness.on("update", ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, from: unknown) => {
