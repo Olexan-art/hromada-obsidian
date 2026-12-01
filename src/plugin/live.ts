@@ -1,6 +1,6 @@
 // The editor side of live editing: which notes are open in an editor here, and binding an open note's editor to its
 // live session (y-codemirror.next: the shared text, the other computer's cursor and name in the note).
-import { Compartment, type Extension, StateEffect } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { type App, MarkdownView, type Plugin, setTooltip } from "obsidian";
 import { yCollab } from "y-codemirror.next";
@@ -24,6 +24,8 @@ export class LiveEditors {
   /** One compartment per editor, where the live binding goes and comes out. */
   private slots = new WeakMap<EditorView, Compartment>();
   private bound = new Map<string, Set<EditorView>>();
+  /** 0.3.0: the undo history of each bound editor, destroyed with its binding (it listens to the shared text). */
+  private undos = new Map<string, Y.UndoManager[]>();
   private timer?: number;
   private closed = false;
 
@@ -36,6 +38,9 @@ export class LiveEditors {
     private nameOf: (dev: string) => string,
     /** Opens the history of a note (from the faces at the top). */
     private history: (path: string) => void,
+    /** 0.3.0: where the folder lies in the vault ("" for the whole vault, "Shared/Team/" for a shared folder): the
+     * session's paths are the folder's own. */
+    private prefix = "",
   ) {
     this.hub = new LiveHub(sync.mesh, sync.link, {
       user: { name, color: colorOf(name) },
@@ -43,7 +48,7 @@ export class LiveEditors {
       started: (s) => this.bind(s),
       ended: (p) => this.unbind(p),
       peersChanged: (s) => {
-        for (const v of this.views()) if (v.file?.path === s.path) this.faces(v, s);
+        for (const v of this.views()) if (this.inFolder(v) === s.path) this.faces(v, s);
       },
     });
     // the notes open here: when the layout or the open file changes, and (debounced) when their text changes, so a
@@ -55,11 +60,15 @@ export class LiveEditors {
   }
 
   private views(): MarkdownView[] {
-    return this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v): v is MarkdownView => v instanceof MarkdownView && !!v.file && !!cmOf(v));
+    return this.app.workspace.getLeavesOfType("markdown").map((l) => l.view).filter((v): v is MarkdownView => v instanceof MarkdownView && !!v.file && !!cmOf(v) && v.file.path.startsWith(this.prefix));
+  }
+  /** A view's note as the folder names it. */
+  private inFolder(v: MarkdownView): string {
+    return v.file!.path.slice(this.prefix.length);
   }
 
   private textOf(path: string): string | undefined {
-    const v = this.views().find((x) => x.file?.path === path);
+    const v = this.views().find((x) => this.inFolder(x) === path);
     return v ? v.editor.getValue() : undefined;
   }
 
@@ -68,7 +77,7 @@ export class LiveEditors {
     if (this.closed) return;
     if (this.timer) window.clearTimeout(this.timer);
     this.timer = undefined;
-    const paths = new Set(this.views().map((v) => v.file!.path));
+    const paths = new Set(this.views().map((v) => this.inFolder(v)));
     this.hub.setOpen(paths);
     // an editor opened on a note already in a session joins the binding
     for (const p of paths) {
@@ -88,14 +97,18 @@ export class LiveEditors {
     const set = this.bound.get(s.path) ?? new Set<EditorView>();
     this.bound.set(s.path, set);
     for (const v of this.views()) {
-      if (v.file?.path !== s.path) continue;
+      if (this.inFolder(v) !== s.path) continue;
       const cm = cmOf(v)!;
       if (set.has(cm)) continue;
       // the editor holds the session's text (that is how it started); if a keystroke came in between, the
       // session's text is the one both computers see
       const want = s.text.toString();
       if (cm.state.doc.toString() !== want) cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: want } });
-      this.put(cm, yCollab(s.text, s.awareness, { undoManager: new Y.UndoManager(s.text) }));
+      const undo = new Y.UndoManager(s.text);
+      this.undos.set(s.path, [...(this.undos.get(s.path) ?? []), undo]);
+      // 0.3.0: on a computer that may only read the folder, the editor is read-only - a comfort for the person, not the
+      // guard: the others take edits only from computers that may write (LiveHub)
+      this.put(cm, [yCollab(s.text, s.awareness, { undoManager: undo }), ...(s.readOnly ? [EditorState.readOnly.of(true)] : [])]);
       set.add(cm);
       this.faces(v, s);
       this.joined(v, [...s.peers].map(this.nameOf));
@@ -136,7 +149,9 @@ export class LiveEditors {
   private unbind(path: string): void {
     for (const cm of this.bound.get(path) ?? []) this.put(cm, []);
     this.bound.delete(path);
-    for (const v of this.views()) if (v.file?.path === path) v.containerEl.querySelector(".hromada-presence")?.remove();
+    for (const u of this.undos.get(path) ?? []) u.destroy();
+    this.undos.delete(path);
+    for (const v of this.views()) if (this.inFolder(v) === path) v.containerEl.querySelector(".hromada-presence")?.remove();
   }
 
   private put(cm: EditorView, ext: Extension): void {
@@ -153,11 +168,11 @@ export class LiveEditors {
   /** Notes in a live session now, with the names of the other computers in each. */
   sessions(names: (dev: string) => string): { path: string; with: string[] }[] {
     return this.views()
-      .map((v) => v.file!.path)
+      .map((v) => this.inFolder(v))
       .filter((p, i, all) => all.indexOf(p) === i)
       .flatMap((p) => {
         const s = this.hub.session(p);
-        return s ? [{ path: p, with: [...s.peers].map(names) }] : [];
+        return s ? [{ path: this.prefix + p, with: [...s.peers].map(names) }] : [];
       });
   }
 

@@ -1,5 +1,6 @@
 name: ci
-# Typecheck, lint, build the plugin bundle and load it the way Obsidian does, on Windows, macOS and Linux.
+# Typecheck, lint, build the plugin bundle and load it the way Obsidian does, and the unit tests (real meshes in one
+# process), on Windows, macOS and Linux.
 on:
   push:
     branches: [main]
@@ -24,3 +25,4 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm run load-check
+      - run: npm test
