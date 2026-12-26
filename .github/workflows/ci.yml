@@ -6,6 +6,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+# A newer push ends the run before it. And one macOS job, not two: GitHub gives an account few macOS machines at once, and
+# a job that got none in 15 minutes failed the whole run ("not acquired by Runner") with every test green.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     strategy:
@@ -13,7 +18,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
+        exclude:
+          - os: macos-latest
+            node: 24
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

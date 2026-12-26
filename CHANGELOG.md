@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 - 2026-12-26
+
+- **Notes that could be lost are not any more**: one made while the other computer's version was on its way, a name written
+  in another Unicode form (zips from macOS), a damaged record log. A crash keeps what was in the sync trash.
+- **Large files come several times faster** between computers far apart, go on after a break instead of starting from zero,
+  and a note edited meanwhile does not wait for them.
+- **The sync trash is really cleaned after 30 days**, as the settings always said. Older items go within about a day
+  after the update: restore what you still need.
+- One file held by another program no longer stops the sync of the rest; it is tried again.
+- A line with many `*` in `.hromada-ignore` can no longer freeze Obsidian on every computer of the vault.
+- On Linux and macOS the key of the sync is readable by you only.
+- Many small requests at once no longer cut the connection between two computers.
+- Works with 0.3.0 on the other computers. hromada 5.9.0, @hromada/sync 0.7.0.
+
 ## 0.3.0 - 2026-12-01
 
 - **Shared folders: one folder of the vault shared with other people**, next to the vault you sync between your own
