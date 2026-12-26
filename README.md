@@ -15,6 +15,13 @@ directly over the internet too: the plugin asks your router to forward a port, w
 use](#network-use)).
 Phones and a background app that syncs with Obsidian closed come after.
 
+## New in 0.4
+
+- Notes that could be lost in rare cases (made while the other computer's version was on its way, or with a name from a
+  macOS zip) are kept.
+- Large files come several times faster between computers far apart, and go on after a break.
+- The sync trash is cleaned after 30 days.
+
 ## New in 0.3
 
 **Share one folder with other people.** Next to the vault you keep the same on your own computers, any folder can be
