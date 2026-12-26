@@ -22,7 +22,7 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@hromada/sync": "0.6.6",
+    "@hromada/sync": "0.7.0",
     "hromada": "5.9.0",
     "y-codemirror.next": "0.3.6",
     "y-protocols": "1.0.7",
